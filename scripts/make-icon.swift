@@ -17,18 +17,12 @@ func render(_ px: Int) -> Data {
     let shape = NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.225, yRadius: rect.width * 0.225)
     NSGradient(colors: [NSColor(red: 0.13, green: 0.38, blue: 0.86, alpha: 1),
                         NSColor(red: 0.05, green: 0.16, blue: 0.45, alpha: 1)])!.draw(in: shape, angle: -90)
-    let config = NSImage.SymbolConfiguration(pointSize: rect.width * 0.52, weight: .semibold)
+    let lockConfig = NSImage.SymbolConfiguration(pointSize: rect.width * 0.5, weight: .semibold)
         .applying(.init(paletteColors: [.white]))
-    if let symbol = NSImage(systemSymbolName: "externaldrive.fill.badge.checkmark", accessibilityDescription: nil)?
-        .withSymbolConfiguration(config) ?? NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil) {
-        let lockConfig = NSImage.SymbolConfiguration(pointSize: rect.width * 0.5, weight: .semibold)
-            .applying(.init(paletteColors: [.white]))
-        let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)!.withSymbolConfiguration(lockConfig)!
-        _ = symbol
-        let size = lock.size
-        lock.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2 - rect.height * 0.02,
-                             width: size.width, height: size.height))
-    }
+    let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)!.withSymbolConfiguration(lockConfig)!
+    let size = lock.size
+    lock.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2 - rect.height * 0.02,
+                         width: size.width, height: size.height))
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }
