@@ -32,6 +32,8 @@ final class Volume: Identifiable {
     var info: BitLockerInfo
     var phase: Phase = .locked
     var error: String?
+    /// A one-off success message, e.g. after a repair.
+    var notice: String?
     var hasSavedCredential: Bool
 
     /// Kept in memory while mounted, so read/write can be switched without
@@ -223,6 +225,7 @@ final class AppModel {
     func unlock(_ volume: Volume, credential: Credential?, remember: Bool) {
         guard !volume.isBusy, volume.mount == nil else { return }
         volume.error = nil
+        volume.notice = nil
         volume.phase = .working("Unlocking…")
         Task {
             do {
@@ -348,6 +351,74 @@ final class AppModel {
         }
     }
 
+    // MARK: Repair
+
+    /// exFAT/FAT drives left dirty (unplugged without ejecting) can be fixed
+    /// on the Mac with macOS's own fsck. NTFS has no safe Mac repair tool;
+    /// for NTFS the app keeps pointing to chkdsk in Windows.
+    func canRepair(_ volume: Volume) -> Bool {
+        guard let mount = volume.mount, let fs = mount.fileSystem, mount.image != nil,
+              ["exfat", "fat32", "fat16"].contains(fs.type) else { return false }
+        return fs.writeBlocker == "dirty" || fs.writeBlocker == "unclean_journal"
+    }
+
+    func repair(_ volume: Volume) {
+        guard canRepair(volume), let mount = volume.mount, let fs = mount.fileSystem else { return }
+        volume.error = nil
+        volume.notice = nil
+        Task {
+            var outcome: String?
+            do {
+                try await unmount(volume, mount: mount)
+                volume.phase = .working("Checking and repairing “\(volume.title)”…")
+                outcome = try await runRepair(volume, type: fs.type)
+            } catch {
+                volume.error = "Repair failed: \(Messages.describe(error))"
+            }
+            // Reopen read-only with fresh safety checks either way.
+            do {
+                let check = try await HelperClient.shared.openDevice(bsdName: volume.id, writable: false)
+                let state = try await Engine.check(deviceFD: check.fileDescriptor, credential: volume.credential)
+                try? check.close()
+                try await self.mount(volume, readWrite: false, label: state.label, type: state.type)
+                if let outcome {
+                    if state.writable { volume.notice = outcome } else { volume.error = outcome }
+                }
+            } catch {
+                volume.phase = .locked
+                volume.credential = nil
+                volume.error = Messages.describe(error)
+            }
+        }
+    }
+
+    private func runRepair(_ volume: Volume, type: String) async throws -> String {
+        let device = try await HelperClient.shared.openDevice(bsdName: volume.id, writable: true)
+        defer { try? device.close() }
+        let fuse = try DiskImage.fuseMountpoint(for: volume.id)
+        let (process, event) = try await Engine.mount(deviceFD: device.fileDescriptor,
+                                                      deviceName: "/dev/r\(volume.id)",
+                                                      mountpoint: fuse, volumeName: volume.title,
+                                                      readWrite: true, image: true, repair: true,
+                                                      credential: volume.credential)
+        defer {
+            _ = Darwin.unmount(fuse, 0)
+        }
+        // Attached but not mounted: fsck needs the file system idle.
+        let attached = try await DiskImage.attach(imagePath: event.image ?? "\(fuse)/volume.img",
+                                                  readOnly: false, mount: false)
+        let (status, output) = try await DiskImage.repair(device: attached.device, type: type)
+        try? await DiskImage.detach(device: attached.device, force: false)
+        _ = Darwin.unmount(fuse, 0)
+        _ = await process.waitForExit()
+        log.notice("fsck on \(volume.id, privacy: .public) exited \(status): \(output, privacy: .public)")
+        if status == 0 {
+            return "Repair finished: the drive’s file system checked out and is marked clean."
+        }
+        let tail = output.split(separator: "\n").suffix(3).joined(separator: " ")
+        return "The checker could not fully repair the drive (status \(status)). \(tail) Connect it to Windows and run “chkdsk /f”."
+    }
+
     // MARK: Eject
 
     func eject(_ volume: Volume, ejectDrive: Bool, force: Bool = false) {
@@ -356,6 +427,7 @@ final class AppModel {
             return
         }
         volume.error = nil
+        volume.notice = nil
         Task {
             do {
                 try await unmount(volume, mount: mount, force: force)

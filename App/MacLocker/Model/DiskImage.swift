@@ -34,9 +34,10 @@ nonisolated enum DiskImage {
         return dir.path
     }
 
-    static func attach(imagePath: String, readOnly: Bool) async throws -> Attached {
+    static func attach(imagePath: String, readOnly: Bool, mount: Bool = true) async throws -> Attached {
         var args = ["attach", "-plist", "-imagekey", "diskimage-class=CRawDiskImage"]
         if readOnly { args.append("-readonly") }
+        if !mount { args.append("-nomount") }
         args.append(imagePath)
         let (status, out, err) = try await run(args)
         guard status == 0,
@@ -79,10 +80,18 @@ nonisolated enum DiskImage {
         return nil
     }
 
-    private static func run(_ args: [String]) async throws -> (Int32, Data, String) {
+    /// Checks and repairs the file system on an attached, unmounted image
+    /// with macOS's own checker. Returns the checker's exit status and output.
+    static func repair(device: String, type: String) async throws -> (Int32, String) {
+        let tool = type == "exfat" ? "/sbin/fsck_exfat" : "/sbin/fsck_msdos"
+        let (status, out, err) = try await run(["-y", "/dev/r\(device)"], tool: tool)
+        return (status, String(decoding: out, as: UTF8.self) + err)
+    }
+
+    private static func run(_ args: [String], tool: String = "/usr/bin/hdiutil") async throws -> (Int32, Data, String) {
         try await Task.detached {
             let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            p.executableURL = URL(fileURLWithPath: tool)
             p.arguments = args
             let out = Pipe(), err = Pipe()
             p.standardOutput = out

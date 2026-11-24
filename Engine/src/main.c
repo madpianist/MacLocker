@@ -4,7 +4,7 @@
  *   maclocker-fs info  <volume>
  *   maclocker-fs check <volume>                      credential on stdin
  *   maclocker-fs mount [options] <volume> <mountpoint>   credential on stdin
- *   maclocker-fs mount-image [--rw] <volume> <mountpoint>  exFAT/FAT: serves
+ *   maclocker-fs mount-image [--rw|--repair] <volume> <mountpoint>  exFAT/FAT: serves
  *       <mountpoint>/volume.img for macOS's own driver; credential on stdin
  *       --rw                 read/write (only if every safety check passes)
  *       --volname <name>     name shown in Finder
@@ -98,6 +98,8 @@ int main(int argc, char **argv)
 		for (; i < argc && argv[i][0] == '-'; i++) {
 			if (!strcmp(argv[i], "--rw"))
 				o.read_write = true;
+			else if (!strcmp(argv[i], "--repair") && image)
+				o.read_write = o.repair = true;
 			else if (!strcmp(argv[i], "--debug"))
 				o.debug = true;
 			else if (!strcmp(argv[i], "--volname") && i + 1 < argc)

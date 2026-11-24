@@ -153,6 +153,7 @@ typedef struct ml_mount_options {
 	const char *mountpoint;
 	const char *volume_name;     /* Finder name; defaults to the NTFS label */
 	bool read_write;
+	bool repair;                 /* mount-image only: writable even if dirty, for fsck */
 	bool debug;
 	int status_fd;               /* JSON-lines events go here (stdout) */
 } ml_mount_options;

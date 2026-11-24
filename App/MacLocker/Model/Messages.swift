@@ -44,7 +44,10 @@ enum Messages {
     }
 
     /// Why the volume stays read-only, and what to do about it in Windows.
-    static func writeBlocker(_ id: String) -> String {
+    static func writeBlocker(_ id: String, type: String = "ntfs") -> String {
+        if type != "ntfs" && (id == "dirty" || id == "unclean_journal") {
+            return "This drive wasn’t closed cleanly, usually because it was unplugged without ejecting, so it stays read-only. You can repair it here, or with “chkdsk /f” in Windows."
+        }
         switch id {
         case "hibernated":
             return "Windows is hibernated with this drive open. Start Windows and shut it down fully (hold Shift while you click Shut Down) before writing from your Mac."

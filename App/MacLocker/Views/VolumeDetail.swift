@@ -14,6 +14,9 @@ struct VolumeDetail: View {
                 if let error = volume.error {
                     Banner(text: error, style: .error)
                 }
+                if let notice = volume.notice {
+                    Banner(text: notice, style: .ok)
+                }
                 switch volume.phase {
                 case .locked:
                     UnlockForm(volume: volume)
@@ -161,6 +164,8 @@ struct MountedView: View {
     let volume: Volume
     let mount: MountState
     @State private var confirmForce = false
+    @State private var showSpeedTest = false
+    @State private var confirmRepair = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -191,6 +196,7 @@ struct MountedView: View {
 
             HStack {
                 Button("Show in Finder") { model.openInFinder(volume) }
+                Button("Speed Test…") { showSpeedTest = true }
                 if mount.readWrite {
                     Button("Make Read Only") { model.setWritable(volume, false) }
                 } else if mount.fileSystem?.writable == true {
@@ -218,10 +224,22 @@ struct MountedView: View {
     }
 
     @ViewBuilder private var safety: some View {
+        EmptyView()
+            .sheet(isPresented: $showSpeedTest) {
+                SpeedTestSheet(title: volume.title, mountpoint: mount.mountpoint, writable: mount.readWrite)
+            }
         if mount.readWrite {
             Banner(text: "Windows closed this drive cleanly, so writing is safe. Eject it here or in Finder before unplugging.", style: .ok)
         } else if let blocker = mount.fileSystem?.writeBlocker {
-            Banner(text: Messages.writeBlocker(blocker), style: .warning)
+            Banner(text: Messages.writeBlocker(blocker, type: mount.fileSystem?.type ?? "ntfs"), style: .warning)
+            if model.canRepair(volume) {
+                Button("Repair Drive…") { confirmRepair = true }
+                    .confirmationDialog("Repair “\(volume.title)”?", isPresented: $confirmRepair) {
+                        Button("Repair") { model.repair(volume) }
+                    } message: {
+                        Text("macOS’s disk checker will fix the drive’s file system and mark it clean. Do this if the drive was unplugged without ejecting. If it may still be in use by a hibernated or Fast Startup Windows PC, repair it from Windows instead.")
+                    }
+            }
         } else if mount.fileSystem == nil {
             Banner(text: "Opened by an earlier session of MacLocker.", style: .info)
         } else {
@@ -289,6 +307,90 @@ extension FileSystemState {
         case "fat32": "FAT32"
         case "fat16": "FAT16"
         default: type
+        }
+    }
+}
+
+// MARK: - Speed test
+
+struct SpeedTestSheet: View {
+    let title: String
+    let mountpoint: String
+    let writable: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var running = false
+    @State private var progress = 0.0
+    @State private var stage = ""
+    @State private var result: SpeedTestResult?
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Speed Test").font(.title3.weight(.semibold))
+            Text(writable
+                 ? "Writes and reads back a 512 MB test file on “\(title)”, then deletes it. The cache is bypassed, so this measures the drive and decryption."
+                 : "“\(title)” is read-only, so this reads up to 512 MB of existing files. Nothing is written.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if running {
+                ProgressView(value: progress) { Text(stage).font(.callout) }
+            } else if let result {
+                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                    if let w = result.writeMBps {
+                        GridRow {
+                            Text("Write").foregroundStyle(.secondary)
+                            Text(Self.format(w)).font(.title2.monospacedDigit().weight(.semibold))
+                        }
+                    }
+                    if let r = result.readMBps {
+                        GridRow {
+                            Text("Read").foregroundStyle(.secondary)
+                            Text(Self.format(r)).font(.title2.monospacedDigit().weight(.semibold))
+                        }
+                    }
+                }
+                Text("Measured over \(ByteCountFormatter.string(fromByteCount: result.bytesTested, countStyle: .file)) of \(result.readSource).")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let error {
+                Banner(text: error, style: .error)
+            }
+
+            HStack {
+                Spacer()
+                Button(running ? "Running…" : "Close") { dismiss() }
+                    .disabled(running)
+                Button(result == nil ? "Start" : "Run Again", action: start)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(running)
+            }
+        }
+        .padding(22)
+        .frame(width: 420)
+    }
+
+    static func format(_ mbps: Double) -> String {
+        mbps >= 100 ? "\(Int(mbps.rounded())) MB/s" : String(format: "%.1f MB/s", mbps)
+    }
+
+    private func start() {
+        running = true
+        error = nil
+        result = nil
+        progress = 0
+        Task {
+            do {
+                result = try await SpeedTest.run(mountpoint: mountpoint, write: writable) { value, label in
+                    Task { @MainActor in
+                        progress = value
+                        stage = label
+                    }
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+            running = false
         }
     }
 }

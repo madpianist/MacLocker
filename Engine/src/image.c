@@ -170,7 +170,7 @@ static void report_mounted(void *arg)
 	ml_json_str(&j, "event", "mounted");
 	ml_json_str(&j, "mountpoint", im.opts->mountpoint);
 	ml_json_str(&j, "image", image);
-	ml_json_str(&j, "mode", im.writable ? "rw" : "ro");
+	ml_json_str(&j, "mode", im.opts->repair ? "repair" : im.writable ? "rw" : "ro");
 	ml_json_int(&j, "pid", getpid());
 	ml_emit_state(&j, &im.state);
 	ml_json_end(&j);
@@ -224,7 +224,9 @@ int ml_cmd_mount_image(const ml_mount_options *opts, ml_secret *secret)
 
 	if (opts->read_write) {
 		const char *blocker = ml_ntfs_write_blocker(&im.state);
-		if (blocker) {
+		/* --repair: writable so macOS's fsck can fix exactly this state. The
+		 * app attaches the image without mounting it and runs fsck only. */
+		if (blocker && !(opts->repair && (!strcmp(blocker, "dirty") || !strcmp(blocker, "unclean_journal")))) {
 			fail("unsafe_to_write", "%s", blocker);
 			goto out_lock;
 		}

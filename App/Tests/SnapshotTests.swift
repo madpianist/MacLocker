@@ -65,6 +65,15 @@ struct SnapshotTests {
         try render(VolumeDetail(volume: Self.sampleVolume(.mounted(MountState(
             mountpoint: "/Volumes/Work Files", readWrite: false, fileSystem: Self.fileSystem(blocker: "fast_startup"), enginePID: 1)))),
                    name: "detail-mounted-blocked", size: size)
+        let dirtyExfat = FileSystemState(type: "exfat", label: "Backup", majorVersion: 0, minorVersion: 0,
+                                         totalBytes: 8_000_000_000_000, freeBytes: 0, dirty: true,
+                                         hibernated: false, windowsCached: false, journalUnclean: false,
+                                         checkFailed: false, writable: false, writeBlocker: "dirty")
+        try render(VolumeDetail(volume: Self.sampleVolume(.mounted(MountState(
+            mountpoint: "/Volumes/Backup", readWrite: false, fileSystem: dirtyExfat, enginePID: 1,
+            image: ImageAttachment(fuseMountpoint: "/tmp/x", device: "disk9"))))),
+                   name: "detail-exfat-dirty", size: size)
+        try render(SpeedTestSheet(title: "Backup", mountpoint: "/tmp", writable: true), name: "speedtest", size: CGSize(width: 420, height: 220))
         try render(SetupView(), name: "setup", size: size)
         try render(SettingsView(), name: "settings", size: CGSize(width: 460, height: 200))
         try render(MenuBarContent(), name: "menubar", size: CGSize(width: 300, height: 220))

@@ -243,10 +243,10 @@ enum Engine {
     /// the process left running to serve the file system. Later events
     /// ("unmounted") are logged by the engine; callers watch the process exit.
     static func mount(deviceFD: Int32, deviceName: String, mountpoint: String,
-                      volumeName: String, readWrite: Bool, image: Bool,
+                      volumeName: String, readWrite: Bool, image: Bool, repair: Bool = false,
                       credential: Credential?) async throws -> (EngineProcess, EngineEvent) {
         var args = [image ? "mount-image" : "mount", "--device-name", deviceName, "--volname", volumeName]
-        if readWrite { args.append("--rw") }
+        if repair { args.append("--repair") } else if readWrite { args.append("--rw") }
         args += ["/dev/fd/3", mountpoint]
         let p = try EngineProcess(arguments: args, deviceFD: deviceFD, credential: credential)
         var it = p.events.makeAsyncIterator()
