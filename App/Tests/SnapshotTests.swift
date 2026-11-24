@@ -73,7 +73,6 @@ struct SnapshotTests {
             mountpoint: "/Volumes/Backup", readWrite: false, fileSystem: dirtyExfat, enginePID: 1,
             image: ImageAttachment(fuseMountpoint: "/tmp/x", device: "disk9"))))),
                    name: "detail-exfat-dirty", size: size)
-        try render(SpeedTestSheet(title: "Backup", mountpoint: "/tmp", writable: true), name: "speedtest", size: CGSize(width: 420, height: 220))
         try render(SetupView(), name: "setup", size: size)
         try render(SettingsView(), name: "settings", size: CGSize(width: 460, height: 200))
         try render(MenuBarContent(), name: "menubar", size: CGSize(width: 300, height: 220))

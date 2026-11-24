@@ -72,29 +72,3 @@ struct EngineEventTests {
         #expect(ev.bitlocker?.encryption == "XTS-AES-128")
     }
 }
-
-struct SpeedTestTests {
-    @Test func writeThenReadOnAScratchFolder() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speedtest-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let r = try await SpeedTest.run(mountpoint: dir.path, write: true) { _, _ in }
-        #expect((r.writeMBps ?? 0) > 0)
-        #expect((r.readMBps ?? 0) > 0)
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.path)
-        #expect(leftovers.isEmpty, "test file must be deleted")
-    }
-
-    @Test func readOnlyNeedsExistingFiles() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("speedtest-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        await #expect(throws: SpeedTestError.self) {
-            _ = try await SpeedTest.run(mountpoint: dir.path, write: false) { _, _ in }
-        }
-        try Data(count: 20 << 20).write(to: dir.appendingPathComponent("big.bin"))
-        let r = try await SpeedTest.run(mountpoint: dir.path, write: false) { _, _ in }
-        #expect(r.writeMBps == nil)
-        #expect(r.bytesTested == 20 << 20)
-    }
-}
