@@ -383,18 +383,18 @@ final class AppModel {
     /// Picks up a volume that an earlier run of the app mounted (the engine
     /// keeps serving it if the app quits).
     private func adoptExistingMount(_ volume: Volume) {
-        guard let entry = MountTable.entry(fromDevice: "/dev/r\(volume.id)") else { return }
+        guard let entry = MountTable.entry(forBSDName: volume.id) else { return }
         ejectGuard.guardDisk(volume.disk.wholeDiskBSDName)
         volume.phase = .mounted(MountState(mountpoint: entry.mountpoint,
                                            readWrite: !entry.readOnly,
                                            ntfs: nil,
-                                           enginePID: MountTable.enginePID(for: volume.id)))
+                                           enginePID: entry.pid))
     }
 
     private func pollMounts() {
         for volume in volumes {
             guard let mount = volume.mount, volume.engine == nil else { continue }
-            if MountTable.entry(fromDevice: "/dev/r\(volume.id)") == nil {
+            if !MountTable.isMounted(mount.mountpoint) {
                 ejectGuard.releaseDisk(volume.disk.wholeDiskBSDName)
                 Task { await HelperClient.shared.removeMountPoint(path: mount.mountpoint) }
                 volume.phase = .locked
@@ -430,39 +430,60 @@ final class AppModel {
 
 // MARK: - Mount table
 
+/// Finds volumes served by a running maclocker-fs. FSKit mounts report
+/// "macfuse://<uuid>" as their source, so the engine's own arguments
+/// (--device-name and the mount point) identify which drive it serves.
 enum MountTable {
     struct Entry {
+        let pid: pid_t
         let mountpoint: String
         let readOnly: Bool
     }
 
-    static func entry(fromDevice device: String) -> Entry? {
-        var mounts: UnsafeMutablePointer<statfs>?
-        let count = getmntinfo(&mounts, MNT_NOWAIT)
-        guard count > 0, let mounts else { return nil }
-        for i in 0..<Int(count) {
-            var fs = mounts[i]
-            let from = withUnsafeBytes(of: &fs.f_mntfromname) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
-            guard from == device else { continue }
-            let on = withUnsafeBytes(of: &fs.f_mntonname) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
-            return Entry(mountpoint: on, readOnly: (fs.f_flags & UInt32(MNT_RDONLY)) != 0)
+    static func entry(forBSDName bsdName: String) -> Entry? {
+        for pid in enginePIDs() {
+            let args = processArguments(pid)
+            guard args.count >= 3, args[1] == "mount",
+                  let i = args.firstIndex(of: "--device-name"), i + 1 < args.count,
+                  args[i + 1] == "/dev/r\(bsdName)",
+                  let mountpoint = args.last,
+                  let fs = mountedFileSystem(at: mountpoint) else { continue }
+            return Entry(pid: pid, mountpoint: mountpoint,
+                         readOnly: (fs.f_flags & UInt32(MNT_RDONLY)) != 0)
         }
         return nil
     }
 
-    /// Finds the maclocker-fs process serving a device, if any.
-    static func enginePID(for bsdName: String) -> pid_t? {
+    static func isMounted(_ mountpoint: String) -> Bool {
+        mountedFileSystem(at: mountpoint) != nil
+    }
+
+    private static func mountedFileSystem(at path: String) -> statfs? {
+        var fs = statfs()
+        guard let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        guard statfs(real, &fs) == 0 else { return nil }
+        let on = withUnsafeBytes(of: &fs.f_mntonname) { cString($0) }
+        let type = withUnsafeBytes(of: &fs.f_fstypename) { cString($0) }
+        return on == String(cString: real) && type.contains("fuse") ? fs : nil
+    }
+
+    private static func cString(_ raw: UnsafeRawBufferPointer) -> String {
+        String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    private static func enginePIDs() -> [pid_t] {
         let count = proc_listallpids(nil, 0)
-        guard count > 0 else { return nil }
+        guard count > 0 else { return [] }
         var pids = [pid_t](repeating: 0, count: Int(count) * 2)
         let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        for pid in pids.prefix(Int(max(n, 0))) where pid > 0 {
+        return pids.prefix(Int(max(n, 0))).filter { pid in
+            guard pid > 0 else { return false }
             var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-            guard proc_pidpath(pid, &path, UInt32(path.count)) > 0,
-                  String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self).hasSuffix("/maclocker-fs") else { continue }
-            if processArguments(pid).contains("/dev/r\(bsdName)") { return pid }
+            guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+            return String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                .hasSuffix("/maclocker-fs")
         }
-        return nil
     }
 
     private static func processArguments(_ pid: pid_t) -> [String] {

@@ -332,12 +332,18 @@ int ml_cmd_mount(const ml_mount_options *opts, ml_secret *secret)
 	append_opt(options, sizeof(options), "no_detach", NULL);   /* the app supervises us */
 	append_opt(options, sizeof(options), "norecover", NULL);   /* never reset a dirty journal */
 	append_opt(options, sizeof(options), "no_def_opts", NULL); /* no allow_other */
+	/* chmod/chown succeed silently: NTFS has no POSIX owners (no_def_opts turns this off) */
+	append_opt(options, sizeof(options), "silent", NULL);
+	/* Extended attributes as NTFS named streams, so Finder metadata (tags,
+	 * FinderInfo, resource forks) is kept and copies do not fail. */
+	append_opt(options, sizeof(options), "user_xattr", NULL);
 	append_opt(options, sizeof(options), "nfconv", NULL);      /* NFD <-> NFC file names */
 	snprintf(num, sizeof(num), "%u", getuid());
 	append_opt(options, sizeof(options), "uid", num);
 	snprintf(num, sizeof(num), "%u", getgid());
 	append_opt(options, sizeof(options), "gid", num);
-	append_opt(options, sizeof(options), "umask", "022");
+	append_opt(options, sizeof(options), "dmask", "022");     /* folders 755 */
+	append_opt(options, sizeof(options), "fmask", "133");     /* files 644 */
 	/* macFUSE options, passed through by ntfs-3g */
 	const char *backend = getenv("MACLOCKER_FUSE_BACKEND");
 	append_opt(options, sizeof(options), "backend", backend && *backend ? backend : "fskit");
