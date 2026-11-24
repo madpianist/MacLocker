@@ -34,13 +34,21 @@ struct VolumeDetail: View {
         .navigationTitle(volume.title)
     }
 
+    private var subtitle: String {
+        var parts: [String] = []
+        if volume.title != volume.disk.displayName { parts.append(volume.disk.displayName) }
+        parts.append(ByteCountFormatter.string(fromByteCount: volume.disk.size, countStyle: .file))
+        parts.append("BitLocker \(volume.info.encryption)")
+        return parts.joined(separator: " · ")
+    }
+
     private var header: some View {
         HStack(alignment: .center, spacing: 14) {
             DriveIcon(volume: volume, size: 48)
             VStack(alignment: .leading, spacing: 3) {
                 Text(volume.title)
                     .font(.title2.weight(.semibold))
-                Text("\(volume.disk.displayName) · \(ByteCountFormatter.string(fromByteCount: volume.disk.size, countStyle: .file)) · \(volume.info.encryption)")
+                Text(subtitle)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
@@ -81,7 +89,7 @@ struct UnlockForm: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(maxWidth: 280)
+                    .fixedSize()
                     .onChange(of: kind) { secret = "" }
                 }
 
@@ -99,6 +107,7 @@ struct UnlockForm: View {
                     }
                 }
                 .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: kind == .recovery ? 460 : 320)
                 .focused($focused)
                 .onSubmit(submit)
 

@@ -15,8 +15,14 @@ struct MenuBarContent: View {
                 .padding(.top, 12)
                 .padding(.bottom, 6)
 
-            if !model.isReady {
-                MenuMessage(text: "MacLocker needs a one-time setup.", action: "Set Up…") { show() }
+            if !MacFUSE.isSupportedVersionInstalled {
+                MenuMessage(text: "macFUSE is needed", action: "Set Up…") { show() }
+            } else if model.helperStatus == .needsApproval {
+                MenuMessage(text: "Allow MacLocker in Login Items", action: "Open…") {
+                    HelperClient.shared.openSystemSettings()
+                }
+            } else if model.helperStatus != .ready {
+                MenuMessage(text: "The helper needs your OK", action: "Allow…") { model.registerHelper() }
             } else if model.volumes.isEmpty {
                 MenuMessage(text: model.scanning ? "Looking for drives…" : "Connect a BitLocker drive to open it.")
             } else {
@@ -41,8 +47,9 @@ struct MenuBarContent: View {
 
     private func show(_ volume: Volume? = nil) {
         if let volume { model.selection = volume.id }
-        openWindow(id: "main")
         WindowPolicy.windowDidShow()
+        openWindow(id: "main")
+        WindowPolicy.bringMainWindowForward()
     }
 }
 

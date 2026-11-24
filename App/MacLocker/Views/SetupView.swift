@@ -28,7 +28,7 @@ struct SetupView: View {
             SetupStep(
                 number: 2,
                 title: "Allow the MacLocker helper",
-                detail: "A small helper opens the drive's raw device for MacLocker, which needs administrator rights. It never sees your password or your files.",
+                detail: "A small helper opens the drive’s raw device for MacLocker, which needs administrator rights. It never sees your password or your files.",
                 done: model.helperStatus == .ready,
                 doneText: "Helper allowed"
             ) {

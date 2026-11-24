@@ -57,6 +57,18 @@ enum WindowPolicy {
         NSApp.activate()
     }
 
+    /// Opening a window from the menu bar panel can leave it behind other
+    /// apps' windows (or ordered out); make sure it ends up in front.
+    static func bringMainWindowForward() {
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.identifier?.rawValue.hasPrefix("main") == true
+                || window.title == "MacLocker" {
+                window.makeKeyAndOrderFront(nil)
+            }
+            NSApp.activate()
+        }
+    }
+
     static func windowDidHide() {
         NSApp.setActivationPolicy(.accessory)
     }
