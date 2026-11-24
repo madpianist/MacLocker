@@ -98,7 +98,7 @@ static dis_context_t new_ctx(const char *volume_path, bool read_only)
 {
 	dis_context_t ctx = dis_new();
 	int t = TRUE;
-	DIS_LOGS verbosity = L_CRITICAL;
+	DIS_LOGS verbosity = getenv("MACLOCKER_DISLOCKER_DEBUG") ? L_DEBUG : L_CRITICAL;
 	if (!ctx)
 		return NULL;
 	dis_setopt(ctx, DIS_OPT_VOLUME_PATH, volume_path);

@@ -69,7 +69,9 @@ targets:
           codesign --force --options runtime --timestamp=none --sign "${SIGN}" \
               --identifier "${ML_HELPER_BUNDLE_ID}" "${APP}/Contents/MacOS/MacLockerHelper"
           codesign --force --options runtime --timestamp=none --sign "${SIGN}" \
-              --identifier "${ML_APP_BUNDLE_ID}.engine" "${APP}/Contents/MacOS/maclocker-fs"
+              --identifier "${ML_APP_BUNDLE_ID}.engine" \
+              --entitlements "${SRCROOT}/MacLocker/Resources/Engine.entitlements" \
+              "${APP}/Contents/MacOS/maclocker-fs"
         basedOnDependencyAnalysis: false
         showEnvVars: false
   MacLockerHelper:

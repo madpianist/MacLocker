@@ -40,6 +40,10 @@ final class HelperService: NSObject, MacLockerHelperProtocol, @unchecked Sendabl
             if err == EWOULDBLOCK || err == EBUSY {
                 return reply(nil, "Another program is using \(bsdName).")
             }
+            if err == EPERM {
+                // macOS privacy protection for external disks.
+                return reply(nil, HelperConstants.fullDiskAccessError)
+            }
             return reply(nil, "Could not open \(bsdName): \(String(cString: strerror(err))).")
         }
         if writable {

@@ -23,6 +23,8 @@ struct MenuBarContent: View {
                 }
             } else if model.helperStatus != .ready {
                 MenuMessage(text: "The helper needs your OK", action: "Allow…") { model.registerHelper() }
+            } else if !model.blockedByPrivacy.isEmpty && model.volumes.isEmpty {
+                MenuMessage(text: "Needs Full Disk Access", action: "Open…") { model.openFullDiskAccessSettings() }
             } else if model.volumes.isEmpty {
                 MenuMessage(text: model.scanning ? "Looking for drives…" : "Connect a BitLocker drive to open it.")
             } else {

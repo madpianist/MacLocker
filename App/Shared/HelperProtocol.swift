@@ -26,7 +26,11 @@ import Foundation
 
 nonisolated public enum HelperConstants {
     /// Bump when the protocol or helper behavior changes.
-    public static let version = "1"
+    public static let version = "2"
+
+    /// openDevice's error when macOS privacy protection blocks the disk:
+    /// MacLocker needs Full Disk Access.
+    public static let fullDiskAccessError = "full_disk_access"
 
     /// Mach service name, as seen from the app (read from its Info.plist).
     public static var machServiceName: String {

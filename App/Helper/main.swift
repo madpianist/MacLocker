@@ -15,8 +15,39 @@ final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
         connection.setCodeSigningRequirement(requirement)
         connection.exportedInterface = NSXPCInterface(with: MacLockerHelperProtocol.self)
         connection.exportedObject = HelperService(clientUID: connection.effectiveUserIdentifier)
+        IdleExit.shared.connectionOpened()
+        connection.invalidationHandler = { IdleExit.shared.connectionClosed() }
         connection.resume()
         return true
+    }
+}
+
+/// launchd starts the helper on demand. Exiting when idle means a newer
+/// helper inside an updated app takes over on the next request, without
+/// asking the user to approve it again.
+final class IdleExit: @unchecked Sendable {
+    static let shared = IdleExit()
+    private let queue = DispatchQueue(label: "com.maclocker.helper.idle")
+    private var open = 0
+    private var generation = 0
+
+    func connectionOpened() {
+        queue.async { self.open += 1; self.generation += 1 }
+    }
+
+    func connectionClosed() {
+        queue.async {
+            self.open -= 1
+            guard self.open == 0 else { return }
+            self.generation += 1
+            let mine = self.generation
+            self.queue.asyncAfter(deadline: .now() + 30) {
+                if self.open == 0 && self.generation == mine {
+                    log.info("Idle; exiting until the next request")
+                    exit(0)
+                }
+            }
+        }
     }
 }
 

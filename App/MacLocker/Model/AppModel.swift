@@ -71,10 +71,13 @@ final class AppModel {
     private(set) var helperStatus: HelperStatus = HelperClient.shared.status
     private(set) var macFUSEVersion: String? = MacFUSE.installedVersion
     private(set) var scanning = false
+    /// Partitions macOS would not let the helper read (Full Disk Access is off).
+    private(set) var blockedByPrivacy: Set<String> = []
 
     /// Partitions we looked at and found not to be BitLocker (or unreadable).
     private var rejected: Set<String> = []
     private var pendingDisks: [String: DiskInfo] = [:]
+    private var retryLater: [String: DiskInfo] = [:]
     private var watcher: DiskWatcher?
     private let ejectGuard = EjectGuard()
     private var mountPoll: Timer?
@@ -106,6 +109,7 @@ final class AppModel {
 
     func refreshEnvironment() {
         helperStatus = HelperClient.shared.status
+        log.notice("Environment: helper \(String(describing: self.helperStatus), privacy: .public), macFUSE \(self.macFUSEVersion ?? "missing", privacy: .public)")
         macFUSEVersion = MacFUSE.installedVersion
         if helperStatus == .ready {
             rejected.removeAll()
@@ -124,12 +128,14 @@ final class AppModel {
     // MARK: Disks
 
     private func disksChanged(_ disks: [DiskInfo]) {
+        log.notice("Candidate partitions: \(disks.map(\.bsdName).joined(separator: ", "), privacy: .public); helper \(String(describing: self.helperStatus), privacy: .public)")
         let present = Set(disks.map(\.bsdName))
         for volume in volumes where !present.contains(volume.id) {
             volumeDisappeared(volume)
         }
         volumes.removeAll { !present.contains($0.id) }
         rejected.formIntersection(present)
+        blockedByPrivacy.formIntersection(present)
 
         pendingDisks = [:]
         for disk in disks {
@@ -169,9 +175,25 @@ final class AppModel {
             if volume.mount == nil {
                 autoUnlockIfPossible(volume)
             }
+        } catch let error as HelperError where error.message == HelperConstants.fullDiskAccessError
+                    || error.message.hasSuffix("Operation not permitted.") {
+            blockedByPrivacy.insert(disk.bsdName)
+            retryLater[disk.bsdName] = disk
+            log.notice("\(disk.bsdName, privacy: .public) needs Full Disk Access")
         } catch {
             rejected.insert(disk.bsdName)
-            log.debug("\(disk.bsdName, privacy: .public) is not an accessible BitLocker volume: \(error.localizedDescription, privacy: .public)")
+            log.notice("\(disk.bsdName, privacy: .public) is not an accessible BitLocker volume: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func probeAgain(_ disk: DiskInfo) async -> Bool {
+        await probe(disk)
+        return retryLater[disk.bsdName] == nil
+    }
+
+    func openFullDiskAccessSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -402,6 +424,16 @@ final class AppModel {
         }
         if helperStatus != HelperClient.shared.status || macFUSEVersion != MacFUSE.installedVersion {
             refreshEnvironment()
+        }
+        // Full Disk Access takes effect without a restart: keep retrying.
+        if !retryLater.isEmpty && helperStatus == .ready && !scanning {
+            let disks = retryLater
+            retryLater.removeAll()
+            Task {
+                for disk in disks.values {
+                    if await probeAgain(disk) { blockedByPrivacy.remove(disk.bsdName) }
+                }
+            }
         }
     }
 

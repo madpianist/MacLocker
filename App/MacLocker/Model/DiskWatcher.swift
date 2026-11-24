@@ -75,14 +75,12 @@ nonisolated final class DiskWatcher: @unchecked Sendable {
         let isWhole = desc[kDADiskDescriptionMediaWholeKey] as? Bool ?? false
         let isLeaf = desc[kDADiskDescriptionMediaLeafKey] as? Bool ?? true
         let isNetwork = desc[kDADiskDescriptionVolumeNetworkKey] as? Bool ?? false
-        let protocolName = desc[kDADiskDescriptionDeviceProtocolKey] as? String ?? ""
 
         // Skip what is mounted (so not locked BitLocker), synthesized APFS
         // containers, partition-table wholes, and anything that is not a leaf.
         let candidate = !mounted && !isNetwork && isLeaf
             && Self.candidateContent.contains(content)
             && !(isWhole && !content.isEmpty)
-            && protocolName != "Virtual Interface"
 
         var whole = bsd
         if let wholeDisk = DADiskCopyWholeDisk(disk), let name = DADiskGetBSDName(wholeDisk) {

@@ -63,9 +63,9 @@ nonisolated final class HelperClient: @unchecked Sendable {
             proxy.version { done(.success($0)) }
         }
         if version != HelperConstants.version {
-            log.notice("Helper version \(version ?? "none", privacy: .public) is outdated; re-registering")
-            try? await service.unregister()
-            _ = register()
+            // The running helper exits when idle; launchd then starts the
+            // copy inside this app on the next request. No re-approval needed.
+            log.notice("Helper version \(version ?? "none", privacy: .public) is running; this app ships \(HelperConstants.version, privacy: .public)")
         }
     }
 
@@ -74,7 +74,16 @@ nonisolated final class HelperClient: @unchecked Sendable {
     func openDevice(bsdName: String, writable: Bool) async throws -> FileHandle {
         try await call { proxy, done in
             proxy.openDevice(bsdName: bsdName, writable: writable) { handle, error in
-                if let handle { done(.success(handle)) }
+                // The descriptor inside an XPC reply belongs to the message and
+                // is closed with it; keep our own duplicate.
+                if let handle {
+                    let fd = fcntl(handle.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+                    if fd >= 0 {
+                        done(.success(FileHandle(fileDescriptor: fd, closeOnDealloc: true)))
+                    } else {
+                        done(.failure(HelperError(message: "Could not keep the device open (\(String(cString: strerror(errno))))).")))
+                    }
+                }
                 else { done(.failure(HelperError(message: error ?? "Could not open \(bsdName)."))) }
             }
         }

@@ -24,6 +24,11 @@ struct MainWindow: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if !model.blockedByPrivacy.isEmpty {
+                    PrivacyNotice().padding(10)
+                }
+            }
             .navigationSplitViewColumnWidth(min: 200, ideal: 230)
         } detail: {
             if !model.isReady {
@@ -93,6 +98,27 @@ extension Volume {
         case .mounted(let m):
             return m.readWrite ? "Open · Read & write" : "Open · Read only"
         }
+    }
+}
+
+/// macOS blocks raw access to external disks until MacLocker has Full Disk Access.
+struct PrivacyNotice: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Full Disk Access needed", systemImage: "hand.raised.fill")
+                .font(.callout.weight(.semibold))
+            Text("macOS won’t let MacLocker read \(model.blockedByPrivacy.count == 1 ? "a connected drive" : "\(model.blockedByPrivacy.count) connected drives"). Turn on MacLocker in Full Disk Access.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Open Privacy Settings") { model.openFullDiskAccessSettings() }
+                .controlSize(.small)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
