@@ -29,7 +29,9 @@ final class Volume: Identifiable {
 
     var id: String { disk.bsdName }
     var disk: DiskInfo
-    var info: BitLockerInfo
+    /// nil for a volume found already mounted by an earlier run of the app:
+    /// its device is held exclusively, so its metadata is read once it closes.
+    var info: BitLockerInfo?
     var phase: Phase = .locked
     var error: String?
     /// A one-off success message, e.g. after a repair.
@@ -41,7 +43,7 @@ final class Volume: Identifiable {
     fileprivate var credential: Credential?
     fileprivate var engine: EngineProcess?
 
-    init(disk: DiskInfo, info: BitLockerInfo) {
+    init(disk: DiskInfo, info: BitLockerInfo?) {
         self.disk = disk
         self.info = info
         self.hasSavedCredential = CredentialStore.has(for: disk.rememberKey)
@@ -62,7 +64,7 @@ final class Volume: Identifiable {
         return disk.displayName
     }
 
-    var needsCredential: Bool { !info.protectors.clearKey }
+    var needsCredential: Bool { !(info?.protectors.clearKey ?? false) }
 }
 
 @MainActor
@@ -166,19 +168,28 @@ final class AppModel {
     }
 
     private func probe(_ disk: DiskInfo) async {
+        // Already being served by an engine (the app was relaunched while it
+        // was mounted)? Reconnect to it. Its device is held exclusively, so
+        // it cannot be probed like a locked drive.
+        if MountTable.entry(forBSDName: disk.bsdName) != nil {
+            guard !volumes.contains(where: { $0.id == disk.bsdName }) else { return }
+            let volume = Volume(disk: disk, info: nil)
+            addVolume(volume)
+            adoptExistingMount(volume)
+            log.notice("Reconnected to \(disk.bsdName, privacy: .public), mounted by an earlier run")
+            return
+        }
         do {
             let handle = try await HelperClient.shared.openDevice(bsdName: disk.bsdName, writable: false)
             let info = try await Engine.info(deviceFD: handle.fileDescriptor)
             try? handle.close()
-            guard !volumes.contains(where: { $0.id == disk.bsdName }) else { return }
-            let volume = Volume(disk: disk, info: info)
-            volumes.append(volume)
-            volumes.sort { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
-            if selection == nil { selection = volume.id }
-            adoptExistingMount(volume)
-            if volume.mount == nil {
-                autoUnlockIfPossible(volume)
+            if let existing = volumes.first(where: { $0.id == disk.bsdName }) {
+                existing.info = existing.info ?? info
+                return
             }
+            let volume = Volume(disk: disk, info: info)
+            addVolume(volume)
+            autoUnlockIfPossible(volume)
         } catch let error as HelperError where error.message == HelperConstants.fullDiskAccessError
                     || error.message.hasSuffix("Operation not permitted.") {
             blockedByPrivacy.insert(disk.bsdName)
@@ -187,6 +198,22 @@ final class AppModel {
         } catch {
             rejected.insert(disk.bsdName)
             log.notice("\(disk.bsdName, privacy: .public) is not an accessible BitLocker volume: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func addVolume(_ volume: Volume) {
+        volumes.append(volume)
+        volumes.sort { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        if selection == nil { selection = volume.id }
+    }
+
+    /// Reads BitLocker metadata for a reconnected volume once it is closed.
+    private func loadInfoIfNeeded(_ volume: Volume) {
+        guard volume.info == nil, volume.mount == nil else { return }
+        Task {
+            guard let handle = try? await HelperClient.shared.openDevice(bsdName: volume.id, writable: false) else { return }
+            volume.info = try? await Engine.info(deviceFD: handle.fileDescriptor)
+            try? handle.close()
         }
     }
 
@@ -314,6 +341,7 @@ final class AppModel {
             if case .mounted = volume.phase {
                 volume.phase = .locked
                 volume.credential = nil
+                loadInfoIfNeeded(volume)
                 if status != 0 {
                     volume.error = "The volume closed unexpectedly (engine status \(status)). \(process.diagnostics)"
                 }
@@ -433,6 +461,7 @@ final class AppModel {
                 try await unmount(volume, mount: mount, force: force)
                 volume.phase = .locked
                 volume.credential = nil
+                loadInfoIfNeeded(volume)
                 if ejectDrive { ejectWholeDisk(volume) }
             } catch let error as UnmountError where error.busy {
                 volume.phase = .mounted(mount)
@@ -554,12 +583,14 @@ final class AppModel {
                     if volume.engine == nil {
                         ejectGuard.releaseDisk(volume.disk.wholeDiskBSDName)
                         volume.phase = .locked
+                        loadInfoIfNeeded(volume)
                     }
                 }
             } else if volume.engine == nil, !MountTable.isMounted(mount.mountpoint) {
                 ejectGuard.releaseDisk(volume.disk.wholeDiskBSDName)
                 Task { await HelperClient.shared.removeMountPoint(path: mount.mountpoint) }
                 volume.phase = .locked
+                loadInfoIfNeeded(volume)
             }
         }
         if helperStatus != HelperClient.shared.status || macFUSEVersion != MacFUSE.installedVersion {

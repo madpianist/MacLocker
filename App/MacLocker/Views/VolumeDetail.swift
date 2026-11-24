@@ -41,7 +41,7 @@ struct VolumeDetail: View {
         var parts: [String] = []
         if volume.title != volume.disk.displayName { parts.append(volume.disk.displayName) }
         parts.append(ByteCountFormatter.string(fromByteCount: volume.disk.size, countStyle: .file))
-        parts.append("BitLocker \(volume.info.encryption)")
+        parts.append(volume.info.map { "BitLocker \($0.encryption)" } ?? "BitLocker")
         return parts.joined(separator: " · ")
     }
 
@@ -86,7 +86,7 @@ struct UnlockForm: View {
                 Button("Open Drive") { model.unlock(volume, credential: nil, remember: false) }
                     .keyboardShortcut(.defaultAction)
             } else {
-                if volume.info.protectors.password && volume.info.protectors.recoveryPassword {
+                if volume.info.map({ $0.protectors.password && $0.protectors.recoveryPassword }) ?? true {
                     Picker("Unlock with", selection: $kind) {
                         ForEach(Credential.Kind.allCases) { Text($0.label).tag($0) }
                     }
@@ -142,7 +142,7 @@ struct UnlockForm: View {
                 .padding(.top, 6)
         }
         .onAppear {
-            if !volume.info.protectors.password && volume.info.protectors.recoveryPassword {
+            if let p = volume.info?.protectors, !p.password && p.recoveryPassword {
                 kind = .recovery
             }
             focused = true
