@@ -1,0 +1,8 @@
+/build/
+/dist/
+*.xcuserstate
+xcuserdata/
+DerivedData/
+.DS_Store
+/App/MacLocker.xcodeproj/
+/App/Config/Signing.xcconfig

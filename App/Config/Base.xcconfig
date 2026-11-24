@@ -1,0 +1,13 @@
+// Shared build settings. Signing lives in Signing.xcconfig (not committed).
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+ML_APP_BUNDLE_ID = com.maclocker.MacLocker
+ML_HELPER_BUNDLE_ID = com.maclocker.helper
+
+// Ad-hoc signing by default, so a fresh clone builds without an Apple account.
+// The privileged helper needs a real identity: copy Signing.xcconfig.example
+// to Signing.xcconfig and fill in your team.
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "Signing.xcconfig"

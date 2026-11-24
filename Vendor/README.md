@@ -1,0 +1,17 @@
+# Vendored sources
+
+These directories are copies of upstream projects.
+MacLocker's own code lives in `Engine/`, and the vendored trees are compiled as-is by `Engine/CMakeLists.txt` (no autotools needed).
+
+Local changes to the vendored code are kept to a minimum and each one is recorded as a patch in `patches/`, ready to send upstream:
+
+| Patch | Why |
+| --- | --- |
+| `dislocker-0001-metadata-no-use-after-free-on-crc-failure.patch` | When none of the three BitLocker metadata copies passes its CRC check, `get_metadata_lazy_checked()` freed the buffer but still reported success, so later code read freed memory. It now fails cleanly. |
+
+| Directory | Upstream | Revision | License |
+| --- | --- | --- | --- |
+| `dislocker/` | https://github.com/Aorimn/dislocker | v0.7.4 (21ef6e5) | GPL-2.0-or-later |
+| `ntfs-3g/` | https://github.com/tuxera/ntfs-3g | 2026.9.28 (7f0f841f) | GPL-2.0-or-later (libntfs-3g: LGPL-2.0-or-later) |
+
+To refresh one, replace the directory with a clean checkout of the new revision (without its `.git` folder), re-apply any patch upstream has not merged (`git apply -p1 --directory=Vendor/<name> patches/<file>`), update the tables, and run `make test`.

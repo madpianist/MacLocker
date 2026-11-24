@@ -1,0 +1,4 @@
+// Copy to Signing.xcconfig (ignored by git) and set your own values.
+// Find your team ID with: security find-identity -v -p codesigning
+CODE_SIGN_IDENTITY = Apple Development
+DEVELOPMENT_TEAM = ABCDE12345

@@ -1,0 +1,111 @@
+name: MacLocker
+options:
+  bundleIdPrefix: com.maclocker
+  deploymentTarget:
+    macOS: "27.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "27.0"
+    ENABLE_HARDENED_RUNTIME: YES
+    CODE_SIGN_STYLE: Manual
+    DEAD_CODE_STRIPPING: YES
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+targets:
+  MacLocker:
+    type: application
+    platform: macOS
+    sources:
+      - path: MacLocker
+      - path: Shared
+    info:
+      path: MacLocker/Resources/Info.plist
+      properties:
+        CFBundleName: MacLocker
+        CFBundleDisplayName: MacLocker
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.utilities
+        NSHumanReadableCopyright: "Copyright © 2026 MacLocker contributors. GPL-2.0-or-later."
+        MLHelperBundleIdentifier: $(ML_HELPER_BUNDLE_ID)
+    entitlements:
+      path: MacLocker/Resources/MacLocker.entitlements
+      properties: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ML_APP_BUNDLE_ID)
+        PRODUCT_NAME: MacLocker
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_LSUIElement: YES
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    dependencies:
+      - target: MacLockerHelper
+        embed: false
+    preBuildScripts:
+      - name: Build maclocker-fs engine
+        script: |
+          "${SRCROOT}/../scripts/build-engine.sh" "${CONFIGURATION}"
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
+    postBuildScripts:
+      - name: Embed helper and engine
+        script: |
+          set -euo pipefail
+          APP="${TARGET_BUILD_DIR}/${WRAPPER_NAME}"
+          mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Library/LaunchDaemons"
+          ditto "${BUILT_PRODUCTS_DIR}/MacLockerHelper" "${APP}/Contents/MacOS/MacLockerHelper"
+          ditto "${SRCROOT}/../build/engine/maclocker-fs" "${APP}/Contents/MacOS/maclocker-fs"
+          sed -e "s/\$(ML_HELPER_BUNDLE_ID)/${ML_HELPER_BUNDLE_ID}/g" -e "s/com.maclocker.MacLocker/${ML_APP_BUNDLE_ID}/g" \
+              "${SRCROOT}/Helper/launchd.plist" > "${APP}/Contents/Library/LaunchDaemons/${ML_HELPER_BUNDLE_ID}.plist"
+          SIGN="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+          codesign --force --options runtime --timestamp=none --sign "${SIGN}" \
+              --identifier "${ML_HELPER_BUNDLE_ID}" "${APP}/Contents/MacOS/MacLockerHelper"
+          codesign --force --options runtime --timestamp=none --sign "${SIGN}" \
+              --identifier "${ML_APP_BUNDLE_ID}.engine" "${APP}/Contents/MacOS/maclocker-fs"
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
+  MacLockerHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Helper
+        excludes:
+          - launchd.plist
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_NAME: MacLockerHelper
+        PRODUCT_BUNDLE_IDENTIFIER: $(ML_HELPER_BUNDLE_ID)
+        SKIP_INSTALL: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        INFOPLIST_FILE: Helper/Info.plist
+  MacLockerTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: MacLocker
+    settings:
+      base:
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/MacLocker.app/Contents/MacOS/MacLocker
+        PRODUCT_BUNDLE_IDENTIFIER: $(ML_APP_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MacLocker:
+    build:
+      targets:
+        MacLocker: all
+        MacLockerTests: [test]
+    test:
+      targets:
+        - MacLockerTests

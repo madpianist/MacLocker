@@ -1,0 +1,258 @@
+// MacLocker - one drive: unlock form or mounted details.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+import SwiftUI
+
+struct VolumeDetail: View {
+    @Environment(AppModel.self) private var model
+    let volume: Volume
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                if let error = volume.error {
+                    Banner(text: error, style: .error)
+                }
+                switch volume.phase {
+                case .locked:
+                    UnlockForm(volume: volume)
+                case .working(let what):
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(what).foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 4)
+                case .mounted(let mount):
+                    MountedView(volume: volume, mount: mount)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .navigationTitle(volume.title)
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 14) {
+            DriveIcon(volume: volume, size: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(volume.title)
+                    .font(.title2.weight(.semibold))
+                Text("\(volume.disk.displayName) · \(ByteCountFormatter.string(fromByteCount: volume.disk.size, countStyle: .file)) · \(volume.info.encryption)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+}
+
+// MARK: - Unlock
+
+struct UnlockForm: View {
+    @Environment(AppModel.self) private var model
+    let volume: Volume
+
+    @State private var kind: Credential.Kind = .password
+    @State private var secret = ""
+    @State private var remember = false
+    @FocusState private var focused: Bool
+
+    private var canSubmit: Bool {
+        switch kind {
+        case .password: !secret.isEmpty
+        case .recovery: Credential.isCompleteRecoveryKey(secret)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !volume.needsCredential {
+                Text("BitLocker is suspended on this drive, so it opens without a password.")
+                    .foregroundStyle(.secondary)
+                Button("Open Drive") { model.unlock(volume, credential: nil, remember: false) }
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                if volume.info.protectors.password && volume.info.protectors.recoveryPassword {
+                    Picker("Unlock with", selection: $kind) {
+                        ForEach(Credential.Kind.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 280)
+                    .onChange(of: kind) { secret = "" }
+                }
+
+                Group {
+                    switch kind {
+                    case .password:
+                        SecureField("Password", text: $secret)
+                    case .recovery:
+                        TextField("000000-000000-000000-000000-000000-000000-000000-000000", text: $secret)
+                            .font(.body.monospacedDigit())
+                            .onChange(of: secret) { _, new in
+                                let formatted = Credential.formatRecoveryKey(new)
+                                if formatted != new { secret = formatted }
+                            }
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit(submit)
+
+                if kind == .recovery {
+                    Text("The 48-digit key Windows showed when BitLocker was turned on. Your Microsoft account may have a copy at aka.ms/myrecoverykey.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Toggle("Remember in my Keychain", isOn: $remember)
+
+                HStack {
+                    Button("Unlock", action: submit)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!canSubmit)
+                    if volume.hasSavedCredential {
+                        Button("Use Saved Key") {
+                            if let saved = CredentialStore.load(for: volume.disk.rememberKey) {
+                                model.unlock(volume, credential: saved, remember: false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text("Drives always open read-only first. MacLocker turns on writing only after checking that Windows closed the drive cleanly.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 6)
+        }
+        .onAppear {
+            if !volume.info.protectors.password && volume.info.protectors.recoveryPassword {
+                kind = .recovery
+            }
+            focused = true
+        }
+    }
+
+    private func submit() {
+        guard canSubmit else { return }
+        let credential = Credential(kind: kind, secret: secret)
+        secret = ""
+        model.unlock(volume, credential: credential, remember: remember)
+    }
+}
+
+// MARK: - Mounted
+
+struct MountedView: View {
+    @Environment(AppModel.self) private var model
+    let volume: Volume
+    let mount: MountState
+    @State private var confirmForce = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                GridRow {
+                    Text("Location").foregroundStyle(.secondary)
+                    Text(mount.mountpoint).textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Access").foregroundStyle(.secondary)
+                    Text(mount.readWrite ? "Read & write" : "Read only")
+                }
+                if let ntfs = mount.ntfs {
+                    GridRow {
+                        Text("Space").foregroundStyle(.secondary)
+                        Text("\(ByteCountFormatter.string(fromByteCount: Int64(ntfs.freeBytes), countStyle: .file)) free of \(ByteCountFormatter.string(fromByteCount: Int64(ntfs.totalBytes), countStyle: .file))")
+                    }
+                    GridRow {
+                        Text("File system").foregroundStyle(.secondary)
+                        Text("NTFS \(ntfs.majorVersion).\(ntfs.minorVersion)")
+                    }
+                }
+            }
+
+            safety
+
+            HStack {
+                Button("Show in Finder") { model.openInFinder(volume) }
+                if mount.readWrite {
+                    Button("Make Read Only") { model.setWritable(volume, false) }
+                } else if mount.ntfs?.writable == true {
+                    Button("Allow Writing") { model.setWritable(volume, true) }
+                        .help("Remount with read/write access. Safe: Windows closed this drive cleanly.")
+                }
+                Spacer()
+                Button(volume.disk.isEjectable ? "Eject" : "Lock") {
+                    model.eject(volume, ejectDrive: volume.disk.isEjectable)
+                }
+                .keyboardShortcut("e", modifiers: .command)
+            }
+
+            if volume.error?.contains("still open") == true {
+                Button("Force Eject", role: .destructive) { confirmForce = true }
+                    .confirmationDialog("Force eject “\(volume.title)”?", isPresented: $confirmForce) {
+                        Button("Force Eject", role: .destructive) {
+                            model.eject(volume, ejectDrive: volume.disk.isEjectable, force: true)
+                        }
+                    } message: {
+                        Text("Apps with files open on this drive may lose unsaved changes. Everything already saved is kept.")
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder private var safety: some View {
+        if mount.readWrite {
+            Banner(text: "Windows closed this drive cleanly, so writing is safe. Eject it here or in Finder before unplugging.", style: .ok)
+        } else if let blocker = mount.ntfs?.writeBlocker {
+            Banner(text: Messages.writeBlocker(blocker), style: .warning)
+        } else if mount.ntfs == nil {
+            Banner(text: "Opened by an earlier session of MacLocker.", style: .info)
+        } else {
+            Banner(text: "Read only for now. Every safety check passed, so you can allow writing.", style: .info)
+        }
+    }
+}
+
+// MARK: - Banner
+
+struct Banner: View {
+    enum Style { case ok, info, warning, error }
+    let text: String
+    let style: Style
+
+    private var icon: String {
+        switch style {
+        case .ok: "checkmark.shield.fill"
+        case .info: "info.circle.fill"
+        case .warning: "exclamationmark.shield.fill"
+        case .error: "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch style {
+        case .ok: .green
+        case .info: .blue
+        case .warning: .orange
+        case .error: .red
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    }
+}

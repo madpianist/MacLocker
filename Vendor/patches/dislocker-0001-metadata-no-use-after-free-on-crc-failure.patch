@@ -1,0 +1,27 @@
+diff --git a/src/metadata/metadata.c b/src/metadata/metadata.c
+index 9feac90..482a88f 100644
+--- a/src/metadata/metadata.c
++++ b/src/metadata/metadata.c
+@@ -1082,16 +1082,15 @@ static int get_metadata_lazy_checked(
+ 		if(metadata_crc32 == validations.crc32)
+ 		{
+ 			dis_printf(L_DEBUG, "We have a winner (n°%d)!\n", current);
+-			break;
++			return TRUE;
+ 		}
+-		else
+-			dis_free(*metadata);
+-	}
+ 
+-	if(current > 3)
+-		return FALSE;
++		dis_free(*metadata);
++		*metadata = NULL;
++	}
+ 
+-	return TRUE;
++	/* No copy passed its checksum: never hand back a freed buffer. */
++	return FALSE;
+ }
+ 
+ 
