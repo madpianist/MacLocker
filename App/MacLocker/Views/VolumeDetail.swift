@@ -173,14 +173,16 @@ struct MountedView: View {
                     Text("Access").foregroundStyle(.secondary)
                     Text(mount.readWrite ? "Read & write" : "Read only")
                 }
-                if let ntfs = mount.ntfs {
+                if let space = SpaceInfo(path: mount.mountpoint) {
                     GridRow {
                         Text("Space").foregroundStyle(.secondary)
-                        Text("\(ByteCountFormatter.string(fromByteCount: Int64(ntfs.freeBytes), countStyle: .file)) free of \(ByteCountFormatter.string(fromByteCount: Int64(ntfs.totalBytes), countStyle: .file))")
+                        Text("\(ByteCountFormatter.string(fromByteCount: space.free, countStyle: .file)) free of \(ByteCountFormatter.string(fromByteCount: space.total, countStyle: .file))")
                     }
+                }
+                if let fileSystem = mount.fileSystem {
                     GridRow {
                         Text("File system").foregroundStyle(.secondary)
-                        Text("NTFS \(ntfs.majorVersion).\(ntfs.minorVersion)")
+                        Text(fileSystem.displayName)
                     }
                 }
             }
@@ -191,7 +193,7 @@ struct MountedView: View {
                 Button("Show in Finder") { model.openInFinder(volume) }
                 if mount.readWrite {
                     Button("Make Read Only") { model.setWritable(volume, false) }
-                } else if mount.ntfs?.writable == true {
+                } else if mount.fileSystem?.writable == true {
                     Button("Allow Writing") { model.setWritable(volume, true) }
                         .help("Remount with read/write access. Safe: Windows closed this drive cleanly.")
                 }
@@ -218,9 +220,9 @@ struct MountedView: View {
     @ViewBuilder private var safety: some View {
         if mount.readWrite {
             Banner(text: "Windows closed this drive cleanly, so writing is safe. Eject it here or in Finder before unplugging.", style: .ok)
-        } else if let blocker = mount.ntfs?.writeBlocker {
+        } else if let blocker = mount.fileSystem?.writeBlocker {
             Banner(text: Messages.writeBlocker(blocker), style: .warning)
-        } else if mount.ntfs == nil {
+        } else if mount.fileSystem == nil {
             Banner(text: "Opened by an earlier session of MacLocker.", style: .info)
         } else {
             Banner(text: "Read only for now. Every safety check passed, so you can allow writing.", style: .info)
@@ -263,5 +265,30 @@ struct Banner: View {
         }
         .padding(12)
         .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Live free/total space of a mounted volume.
+struct SpaceInfo {
+    let free: Int64
+    let total: Int64
+
+    init?(path: String) {
+        var fs = statfs()
+        guard statfs(path, &fs) == 0, fs.f_blocks > 0 else { return nil }
+        free = Int64(fs.f_bavail) * Int64(fs.f_bsize)
+        total = Int64(fs.f_blocks) * Int64(fs.f_bsize)
+    }
+}
+
+extension FileSystemState {
+    var displayName: String {
+        switch type {
+        case "ntfs": "NTFS \(majorVersion).\(minorVersion)"
+        case "exfat": "exFAT"
+        case "fat32": "FAT32"
+        case "fat16": "FAT16"
+        default: type
+        }
     }
 }

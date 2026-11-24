@@ -57,11 +57,11 @@ struct BitLockerSignatureTests {
 
 struct EngineEventTests {
     @Test func decodesMountedEvent() throws {
-        let json = #"{"event":"mounted","mountpoint":"/Volumes/X","mode":"ro","pid":42,"ntfs":{"label":"X","major_version":3,"minor_version":1,"total_bytes":10,"free_bytes":5,"dirty":false,"hibernated":true,"windows_cached":false,"journal_unclean":false,"check_failed":false,"writable":false,"write_blocker":"hibernated"}}"#
+        let json = #"{"event":"mounted","mountpoint":"/Volumes/X","mode":"ro","pid":42,"file_system":{"type":"ntfs","label":"X","major_version":3,"minor_version":1,"total_bytes":10,"free_bytes":5,"dirty":false,"hibernated":true,"windows_cached":false,"journal_unclean":false,"check_failed":false,"writable":false,"write_blocker":"hibernated"}}"#
         let ev = try EngineEvent.decoder.decode(EngineEvent.self, from: Data(json.utf8))
         #expect(ev.event == "mounted")
-        #expect(ev.ntfs?.hibernated == true)
-        #expect(ev.ntfs?.writeBlocker == "hibernated")
+        #expect(ev.fileSystem?.hibernated == true)
+        #expect(ev.fileSystem?.writeBlocker == "hibernated")
         #expect(ev.pid == 42)
     }
 

@@ -48,10 +48,11 @@ static struct {
 	volatile bool mount_timeout;
 } g;
 
-static void emit_state(ml_json *j, const ml_ntfs_state *st)
+void ml_emit_state(ml_json *j, const ml_ntfs_state *st)
 {
 	const char *blocker = ml_ntfs_write_blocker(st);
-	ml_json_obj_begin(j, "ntfs");
+	ml_json_obj_begin(j, "file_system");
+	ml_json_str(j, "type", st->type ? st->type : "ntfs");
 	ml_json_str(j, "label", st->label);
 	ml_json_int(j, "major_version", st->major_ver);
 	ml_json_int(j, "minor_version", st->minor_ver);
@@ -110,6 +111,28 @@ int ml_cmd_info(const char *volume_path, int out_fd)
 
 /* ----------------------------------------------------------------- check */
 
+/* Names the file system in the decrypted volume's boot sector. */
+const char *ml_detect_filesystem(dis_context_t dis)
+{
+	uint8_t bs[512];
+	if (dislock(dis, bs, 0, sizeof(bs)) != (int)sizeof(bs))
+		return "unreadable";
+	if (!memcmp(bs + 3, "NTFS    ", 8))
+		return "ntfs";
+	if (!memcmp(bs + 3, "EXFAT   ", 8))
+		return "exfat";
+	if (!memcmp(bs + 0x52, "FAT32   ", 8))
+		return "fat32";
+	if (!memcmp(bs + 0x36, "FAT16   ", 8) || !memcmp(bs + 0x36, "FAT12   ", 8))
+		return "fat16";
+	if (!memcmp(bs + 3, "ReFS", 4))
+		return "refs";
+	for (size_t i = 0; i < sizeof(bs); i++)
+		if (bs[i])
+			return "unknown";
+	return "empty";
+}
+
 static ntfs_volume *mount_readonly(dis_context_t dis, const char *name, ml_error *err)
 {
 	struct ntfs_device *dev = ml_bitlocker_device_new(dis, name);
@@ -120,9 +143,14 @@ static ntfs_volume *mount_readonly(dis_context_t dis, const char *name, ml_error
 	}
 	vol = ntfs_device_mount(dev, NTFS_MNT_RDONLY);
 	if (!vol) {
+		int e = errno;
+		const char *fs = ml_detect_filesystem(dis);
 		ntfs_device_free(dev);
-		ml_error_set(err, "not_ntfs",
-		             "The drive unlocked, but it does not contain a readable NTFS file system.");
+		if (!strcmp(fs, "ntfs"))
+			ml_error_set(err, "ntfs_unreadable",
+			             "The drive unlocked, but its NTFS file system could not be read (%s).", strerror(e));
+		else
+			ml_error_set(err, "not_ntfs", "%s", fs);
 	}
 	return vol;
 }
@@ -140,19 +168,24 @@ int ml_cmd_check(const char *volume_path, const ml_secret *secret, int out_fd)
 		ml_json_error(out, "check", &err);
 		goto out;
 	}
-	ntfs_volume *vol = mount_readonly(dis, volume_path, &err);
-	if (!vol) {
-		ml_json_error(out, "check", &err);
-		ml_lock(dis);
-		goto out;
+	const char *type = ml_detect_filesystem(dis);
+	if (!strcmp(type, "exfat") || !strcmp(type, "fat32") || !strcmp(type, "fat16")) {
+		ml_fat_inspect(dis, type, &st);
+	} else {
+		ntfs_volume *vol = mount_readonly(dis, volume_path, &err);
+		if (!vol) {
+			ml_json_error(out, "check", &err);
+			ml_lock(dis);
+			goto out;
+		}
+		ml_ntfs_inspect(vol, &st);
+		ntfs_umount(vol, FALSE);
 	}
-	ml_ntfs_inspect(vol, &st);
-	ntfs_umount(vol, FALSE);
 	ml_lock(dis);
 
 	ml_json_begin(&j, out);
 	ml_json_str(&j, "event", "check");
-	emit_state(&j, &st);
+	ml_emit_state(&j, &st);
 	ml_json_end(&j);
 	rc = 0;
 out:
@@ -223,49 +256,21 @@ ntfs_volume *maclocker_ntfs_mount(const char *name, ntfs_mount_flags flags)
 	return vol;
 }
 
-/* True once the kernel shows our file system on the mount point. */
-static bool mount_visible(const char *mountpoint)
+static void report_mounted(void *arg)
 {
-	char real[PATH_MAX];
-	struct statfs fs;
-	if (!realpath(mountpoint, real) || statfs(real, &fs) != 0)
-		return false;
-	return strcmp(fs.f_mntonname, real) == 0 && strstr(fs.f_fstypename, "fuse") != NULL;
-}
-
-/*
- * macFUSE finishes mounting only after this process answers the kernel's
- * INIT request, i.e. after fuse_loop() has started. So the "mounted" event
- * is sent from a watcher thread once the mount is really visible, and the
- * mount is abandoned if it never shows up.
- */
-static void *mount_watcher(void *arg)
-{
-	struct fuse *f = arg;
 	ml_json j;
-
-	for (int i = 0; i < 300; i++) {   /* up to 30 s */
-		if (mount_visible(g.opts->mountpoint)) {
-			g.mounted = true;
-			ml_json_begin(&j, g.status);
-			ml_json_str(&j, "event", "mounted");
-			ml_json_str(&j, "mountpoint", g.opts->mountpoint);
-			ml_json_str(&j, "mode", g.opts->read_write ? "rw" : "ro");
-			ml_json_int(&j, "pid", getpid());
-			if (g.have_state)
-				emit_state(&j, &g.state);
-			ml_json_end(&j);
-			return NULL;
-		}
-		usleep(100 * 1000);
-	}
-	g.mount_timeout = true;
-	ntfs_log_error("The mount did not appear within 30 seconds; giving up.\n");
-	fuse_exit(f);
-	/* Wake fuse_loop() if it is blocked waiting for a request. */
-	kill(getpid(), SIGTERM);
-	return NULL;
+	g.mounted = true;
+	ml_json_begin(&j, g.status);
+	ml_json_str(&j, "event", "mounted");
+	ml_json_str(&j, "mountpoint", g.opts->mountpoint);
+	ml_json_str(&j, "mode", g.opts->read_write ? "rw" : "ro");
+	ml_json_int(&j, "pid", getpid());
+	if (g.have_state)
+		ml_emit_state(&j, &g.state);
+	ml_json_end(&j);
 }
+
+static ml_fuse_watch g_watch;
 
 /*
  * Called by ntfs-3g's main() in place of fuse_loop(), once the FUSE mount
@@ -273,10 +278,10 @@ static void *mount_watcher(void *arg)
  */
 int maclocker_fuse_loop(struct fuse *f)
 {
-	pthread_t watcher;
-	if (pthread_create(&watcher, NULL, mount_watcher, f) == 0)
-		pthread_detach(watcher);
-	return fuse_loop(f);
+	g_watch = (ml_fuse_watch){ .fuse = f, .mountpoint = g.opts->mountpoint, .on_ready = report_mounted };
+	int rc = ml_fuse_loop_watched(&g_watch);
+	g.mount_timeout = g_watch.timed_out;
+	return rc;
 }
 
 /* Escapes ',' and '\' for a FUSE -o value. */
@@ -385,7 +390,7 @@ int ml_cmd_mount(const ml_mount_options *opts, ml_secret *secret)
 			ml_json_str(&j, "error", err.id);
 			ml_json_str(&j, "message", err.message);
 			if (g.have_state)
-				emit_state(&j, &g.state);
+				ml_emit_state(&j, &g.state);
 			ml_json_end(&j);
 		}
 	}

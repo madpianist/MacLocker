@@ -97,6 +97,9 @@ add_executable(maclocker-fs
   src/bitlocker_device.c
   src/probe.c
   src/mount.c
+  src/fuse_serve.c
+  src/image.c
+  src/fat.c
   src/json.c)
 target_include_directories(maclocker-fs PRIVATE include)
 target_link_libraries(maclocker-fs PRIVATE dislocker ntfs3g_frontend ntfs3g macfuse)

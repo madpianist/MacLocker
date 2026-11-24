@@ -4,6 +4,8 @@
  *   maclocker-fs info  <volume>
  *   maclocker-fs check <volume>                      credential on stdin
  *   maclocker-fs mount [options] <volume> <mountpoint>   credential on stdin
+ *   maclocker-fs mount-image [--rw] <volume> <mountpoint>  exFAT/FAT: serves
+ *       <mountpoint>/volume.img for macOS's own driver; credential on stdin
  *       --rw                 read/write (only if every safety check passes)
  *       --volname <name>     name shown in Finder
  *       --device-name <dev>  source shown by mount(8), e.g. /dev/rdisk4s2
@@ -24,6 +26,10 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "config.h"
+#include "types.h"
+#include "logging.h"
+
 #include "maclocker.h"
 
 static int usage(void)
@@ -33,6 +39,7 @@ static int usage(void)
 	        "       maclocker-fs check <volume>              (credential on stdin)\n"
 	        "       maclocker-fs mount [--rw] [--volname NAME] [--device-name DEV] [--debug]\n"
 	        "                          <volume> <mountpoint>  (credential on stdin)\n"
+	        "       maclocker-fs mount-image [--rw] <volume> <mountpoint>  (exFAT/FAT)\n"
 	        "       maclocker-fs version\n");
 	return 64;
 }
@@ -59,6 +66,10 @@ int main(int argc, char **argv)
 	if (argc < 2)
 		return usage();
 
+	/* libntfs-3g diagnostics go to stderr, which the app logs. */
+	ntfs_log_set_handler(ntfs_log_handler_stderr);
+	ntfs_log_set_levels(NTFS_LOG_LEVEL_ERROR | NTFS_LOG_LEVEL_PERROR | NTFS_LOG_LEVEL_CRITICAL | NTFS_LOG_LEVEL_WARNING);
+
 	if (!strcmp(argv[1], "version")) {
 		printf("{\"event\":\"version\",\"version\":\"%s\"}\n", MACLOCKER_VERSION);
 		return 0;
@@ -80,7 +91,8 @@ int main(int argc, char **argv)
 		return rc;
 	}
 
-	if (!strcmp(argv[1], "mount")) {
+	if (!strcmp(argv[1], "mount") || !strcmp(argv[1], "mount-image")) {
+		bool image = !strcmp(argv[1], "mount-image");
 		ml_mount_options o = { .status_fd = STDOUT_FILENO };
 		int i = 2;
 		for (; i < argc && argv[i][0] == '-'; i++) {
@@ -104,7 +116,7 @@ int main(int argc, char **argv)
 
 		if (read_secret(&secret))
 			return 2;
-		rc = ml_cmd_mount(&o, &secret);
+		rc = image ? ml_cmd_mount_image(&o, &secret) : ml_cmd_mount(&o, &secret);
 		ml_secret_wipe(&secret);
 		return rc;
 	}

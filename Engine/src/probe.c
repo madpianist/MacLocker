@@ -59,6 +59,7 @@ static void check_logfile(ntfs_volume *vol, ml_ntfs_state *st)
 void ml_ntfs_inspect(struct _ntfs_volume *vol, ml_ntfs_state *st)
 {
 	memset(st, 0, sizeof(*st));
+	st->type = "ntfs";
 	if (vol->vol_name)
 		strlcpy(st->label, vol->vol_name, sizeof(st->label));
 	st->major_ver = vol->major_ver;
@@ -93,7 +94,7 @@ const char *ml_ntfs_write_blocker(const ml_ntfs_state *st)
 		return "unclean_journal";
 	if (st->check_failed)
 		return "check_failed";
-	if (st->major_ver < 3)
+	if (st->type && !strcmp(st->type, "ntfs") && st->major_ver < 3)
 		return "old_ntfs_version";
 	return NULL;
 }

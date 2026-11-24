@@ -25,7 +25,9 @@ nonisolated struct BitLockerInfo: Decodable, Equatable, Sendable {
     let protectors: Protectors
 }
 
-nonisolated struct NTFSState: Decodable, Equatable, Sendable {
+nonisolated struct FileSystemState: Decodable, Equatable, Sendable {
+    /// "ntfs", "exfat", "fat32" or "fat16"
+    let type: String
     let label: String
     let majorVersion: Int
     let minorVersion: Int
@@ -45,9 +47,11 @@ nonisolated struct EngineEvent: Decodable, Sendable {
     let error: String?
     let message: String?
     let mountpoint: String?
+    /// exFAT/FAT: the decrypted volume as a file, for hdiutil to attach.
+    let image: String?
     let mode: String?
     let pid: Int32?
-    let ntfs: NTFSState?
+    let fileSystem: FileSystemState?
     let bitlocker: BitLockerInfo?
     let clean: Bool?
     let bytesRead: UInt64?
@@ -64,7 +68,7 @@ nonisolated struct EngineEvent: Decodable, Sendable {
 nonisolated struct EngineError: Error, LocalizedError, Equatable, Sendable {
     let id: String
     let message: String
-    var ntfs: NTFSState? = nil
+    var fileSystem: FileSystemState? = nil
 
     var errorDescription: String? { message }
 }
@@ -220,11 +224,11 @@ enum Engine {
     }
 
     /// Unlocks read-only and runs the NTFS safety checks.
-    static func check(deviceFD: Int32, credential: Credential?) async throws -> NTFSState {
+    static func check(deviceFD: Int32, credential: Credential?) async throws -> FileSystemState {
         let p = try EngineProcess(arguments: ["check", "/dev/fd/3"], deviceFD: deviceFD, credential: credential)
-        var result: Result<NTFSState, EngineError>?
+        var result: Result<FileSystemState, EngineError>?
         for await ev in p.events {
-            if let st = ev.ntfs, ev.error == nil { result = .success(st) }
+            if let st = ev.fileSystem, ev.error == nil { result = .success(st) }
             else if let id = ev.error { result = .failure(EngineError(id: id, message: ev.message ?? id)) }
         }
         _ = await p.waitForExit()
@@ -239,9 +243,9 @@ enum Engine {
     /// the process left running to serve the file system. Later events
     /// ("unmounted") are logged by the engine; callers watch the process exit.
     static func mount(deviceFD: Int32, deviceName: String, mountpoint: String,
-                      volumeName: String, readWrite: Bool,
+                      volumeName: String, readWrite: Bool, image: Bool,
                       credential: Credential?) async throws -> (EngineProcess, EngineEvent) {
-        var args = ["mount", "--device-name", deviceName, "--volname", volumeName]
+        var args = [image ? "mount-image" : "mount", "--device-name", deviceName, "--volname", volumeName]
         if readWrite { args.append("--rw") }
         args += ["/dev/fd/3", mountpoint]
         let p = try EngineProcess(arguments: args, deviceFD: deviceFD, credential: credential)
@@ -252,7 +256,7 @@ enum Engine {
                 return (p, ev)
             case "mount_failed", "error":
                 _ = await p.waitForExit()
-                throw EngineError(id: ev.error ?? "mount_failed", message: ev.message ?? "Mounting failed.", ntfs: ev.ntfs)
+                throw EngineError(id: ev.error ?? "mount_failed", message: ev.message ?? "Mounting failed.", fileSystem: ev.fileSystem)
             default:
                 continue
             }

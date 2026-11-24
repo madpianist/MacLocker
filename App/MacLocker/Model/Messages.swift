@@ -19,8 +19,17 @@ enum Messages {
                 return "This partition’s BitLocker information is damaged or not recognized."
             case "unsupported":
                 return "This BitLocker version or encryption method isn’t supported yet."
-            case "not_ntfs":
-                return "The drive unlocked, but MacLocker can only open NTFS volumes so far. exFAT and FAT BitLocker To Go drives are coming."
+            case "not_ntfs", "not_fat":
+                switch e.message {
+                case "refs":
+                    return "The drive unlocked, but it uses ReFS, which macOS cannot read."
+                case "empty":
+                    return "The drive unlocked, but it contains no file system."
+                default:
+                    return "The drive unlocked, but MacLocker doesn’t recognize its file system (\(e.message))."
+                }
+            case "ntfs_unreadable":
+                return e.message
             case "unsafe_to_write":
                 return writeBlocker(e.message)
             case "macfuse_missing":
@@ -47,7 +56,7 @@ enum Messages {
             return "The drive has unfinished changes in its NTFS journal. Connect it to Windows so it can finish them, or run “chkdsk /f”."
         case "check_failed":
             return "MacLocker couldn’t confirm the drive was closed cleanly, so it stays read-only to protect your data."
-        case "old_ntfs_version":
+        case "old_fileSystem_version":
             return "This drive uses an NTFS version too old to write to safely."
         default:
             return "MacLocker couldn’t confirm it is safe to write to this drive, so it stays read-only."

@@ -12,9 +12,11 @@ private let log = Logger(subsystem: "com.maclocker.MacLocker", category: "model"
 struct MountState: Equatable {
     var mountpoint: String
     var readWrite: Bool
-    var ntfs: NTFSState?
+    var fileSystem: FileSystemState?
     /// nil when the volume was mounted by an earlier run of the app.
     var enginePID: pid_t?
+    /// exFAT/FAT volumes: the attached image macOS mounted natively.
+    var image: ImageAttachment? = nil
 }
 
 @Observable
@@ -54,7 +56,7 @@ final class Volume: Identifiable {
     }
 
     var title: String {
-        if let label = mount?.ntfs?.label, !label.isEmpty { return label }
+        if let label = mount?.fileSystem?.label, !label.isEmpty { return label }
         return disk.displayName
     }
 
@@ -225,15 +227,15 @@ final class AppModel {
         Task {
             do {
                 let check = try await HelperClient.shared.openDevice(bsdName: volume.id, writable: false)
-                let ntfs = try await Engine.check(deviceFD: check.fileDescriptor, credential: credential)
+                let fileSystem = try await Engine.check(deviceFD: check.fileDescriptor, credential: credential)
                 try? check.close()
                 if remember, let credential {
                     volume.hasSavedCredential = CredentialStore.save(credential, for: volume.disk.rememberKey,
-                                                                     label: ntfs.label.isEmpty ? volume.disk.displayName : ntfs.label)
+                                                                     label: fileSystem.label.isEmpty ? volume.disk.displayName : fileSystem.label)
                 }
                 volume.credential = credential
-                let wantWrite = Preferences.autoWritable && ntfs.writable
-                try await mount(volume, readWrite: wantWrite, label: ntfs.label)
+                let wantWrite = Preferences.autoWritable && fileSystem.writable
+                try await mount(volume, readWrite: wantWrite, label: fileSystem.label, type: fileSystem.type)
             } catch {
                 volume.phase = .locked
                 volume.credential = nil
@@ -242,12 +244,17 @@ final class AppModel {
         }
     }
 
-    private func mount(_ volume: Volume, readWrite: Bool, label: String) async throws {
+    private func mount(_ volume: Volume, readWrite: Bool, label: String, type: String) async throws {
         volume.phase = .working(readWrite ? "Mounting with read/write access…" : "Mounting read-only…")
         let device = try await HelperClient.shared.openDevice(bsdName: volume.id, writable: readWrite)
         defer { try? device.close() }
         let name = MountPointName.sanitize(label.isEmpty ? volume.disk.displayName : label)
-        let mountpoint = try await HelperClient.shared.prepareMountPoint(name: name)
+        let isImage = type != "ntfs"
+        // NTFS is served by the engine itself under /Volumes; exFAT/FAT by
+        // macOS's driver, from an image on a hidden mount in ~/Library.
+        let mountpoint = isImage
+            ? try DiskImage.fuseMountpoint(for: volume.id)
+            : try await HelperClient.shared.prepareMountPoint(name: name)
 
         let started: (EngineProcess, EngineEvent)
         do {
@@ -256,23 +263,43 @@ final class AppModel {
                                              mountpoint: mountpoint,
                                              volumeName: name,
                                              readWrite: readWrite,
+                                             image: isImage,
                                              credential: volume.credential)
         } catch {
-            await HelperClient.shared.removeMountPoint(path: mountpoint)
+            if !isImage { await HelperClient.shared.removeMountPoint(path: mountpoint) }
             throw error
         }
         let (process, event) = started
+
+        var state = MountState(mountpoint: event.mountpoint ?? mountpoint,
+                               readWrite: event.mode == "rw",
+                               fileSystem: event.fileSystem,
+                               enginePID: process.pid)
+        if isImage {
+            do {
+                let attached = try await DiskImage.attach(imagePath: event.image ?? "\(mountpoint)/volume.img",
+                                                          readOnly: !readWrite)
+                guard let volumePath = attached.mountPoint else {
+                    try? await DiskImage.detach(device: attached.device, force: true)
+                    throw DiskImage.Failure(message: "macOS could not mount the drive’s \(type == "exfat" ? "exFAT" : "FAT") file system. It may need First Aid in Windows.", busy: false)
+                }
+                state.mountpoint = volumePath
+                state.image = ImageAttachment(fuseMountpoint: mountpoint, device: attached.device)
+            } catch {
+                _ = Darwin.unmount(mountpoint, 0)
+                _ = await process.waitForExit()
+                throw error
+            }
+        }
+
         volume.engine = process
         ejectGuard.guardDisk(volume.disk.wholeDiskBSDName)
-        volume.phase = .mounted(MountState(mountpoint: event.mountpoint ?? mountpoint,
-                                           readWrite: event.mode == "rw",
-                                           ntfs: event.ntfs,
-                                           enginePID: process.pid))
-        log.info("Mounted \(volume.id, privacy: .public) at \(mountpoint, privacy: .public) (\(event.mode ?? "?", privacy: .public))")
-        watchEngine(volume, process: process, mountpoint: mountpoint)
+        volume.phase = .mounted(state)
+        log.info("Mounted \(volume.id, privacy: .public) at \(state.mountpoint, privacy: .public) (\(event.mode ?? "?", privacy: .public))")
+        watchEngine(volume, process: process, mountpoint: isImage ? nil : mountpoint)
     }
 
-    private func watchEngine(_ volume: Volume, process: EngineProcess, mountpoint: String) {
+    private func watchEngine(_ volume: Volume, process: EngineProcess, mountpoint: String?) {
         Task {
             let status = await process.waitForExit()
             // Only react if this engine is still the volume's current one
@@ -280,7 +307,7 @@ final class AppModel {
             guard volume.engine === process else { return }
             volume.engine = nil
             ejectGuard.releaseDisk(volume.disk.wholeDiskBSDName)
-            await HelperClient.shared.removeMountPoint(path: mountpoint)
+            if let mountpoint { await HelperClient.shared.removeMountPoint(path: mountpoint) }
             if case .mounted = volume.phase {
                 volume.phase = .locked
                 volume.credential = nil
@@ -295,7 +322,7 @@ final class AppModel {
 
     func setWritable(_ volume: Volume, _ writable: Bool) {
         guard let mount = volume.mount, mount.readWrite != writable else { return }
-        if writable, let blocker = mount.ntfs?.writeBlocker {
+        if writable, let blocker = mount.fileSystem?.writeBlocker {
             volume.error = Messages.writeBlocker(blocker)
             return
         }
@@ -303,17 +330,18 @@ final class AppModel {
             volume.error = "Lock and unlock the volume again to change its access."
             return
         }
-        let label = mount.ntfs?.label ?? ""
+        let label = mount.fileSystem?.label ?? ""
+        let type = mount.fileSystem?.type ?? "ntfs"
         volume.error = nil
         Task {
             do {
                 try await unmount(volume, mount: mount)
-                try await self.mount(volume, readWrite: writable, label: label)
+                try await self.mount(volume, readWrite: writable, label: label, type: type)
             } catch {
                 volume.error = Messages.describe(error)
                 // Fall back to a read-only mount so the data stays reachable.
                 if writable, volume.mount == nil {
-                    try? await self.mount(volume, readWrite: false, label: label)
+                    try? await self.mount(volume, readWrite: false, label: label, type: type)
                 }
                 if volume.mount == nil { volume.phase = .locked }
             }
@@ -366,7 +394,18 @@ final class AppModel {
         let process = volume.engine
         volume.engine = nil   // the watcher must not treat this as unexpected
 
-        if Darwin.unmount(mount.mountpoint, force ? MNT_FORCE : 0) != 0 {
+        if let image = mount.image {
+            // exFAT/FAT: macOS's driver flushes and detaches, then the engine's mount goes.
+            do {
+                try await DiskImage.detach(device: image.device, force: force)
+            } catch let error as DiskImage.Failure {
+                volume.engine = process
+                throw UnmountError(busy: error.busy, message: error.busy ? "busy" : error.message)
+            }
+        }
+        let engineMount = mount.image?.fuseMountpoint ?? mount.mountpoint
+
+        if Darwin.unmount(engineMount, force ? MNT_FORCE : 0) != 0 {
             let err = errno
             if err == EBUSY {
                 volume.engine = process
@@ -397,7 +436,9 @@ final class AppModel {
             }
         }
         ejectGuard.releaseDisk(volume.disk.wholeDiskBSDName)
-        await HelperClient.shared.removeMountPoint(path: mount.mountpoint)
+        if mount.image == nil {
+            await HelperClient.shared.removeMountPoint(path: mount.mountpoint)
+        }
     }
 
     // MARK: Mount table
@@ -407,16 +448,43 @@ final class AppModel {
     private func adoptExistingMount(_ volume: Volume) {
         guard let entry = MountTable.entry(forBSDName: volume.id) else { return }
         ejectGuard.guardDisk(volume.disk.wholeDiskBSDName)
-        volume.phase = .mounted(MountState(mountpoint: entry.mountpoint,
-                                           readWrite: !entry.readOnly,
-                                           ntfs: nil,
-                                           enginePID: entry.pid))
+        let state = MountState(mountpoint: entry.mountpoint, readWrite: !entry.readOnly,
+                               fileSystem: nil, enginePID: entry.pid)
+        guard entry.isImage else {
+            volume.phase = .mounted(state)
+            return
+        }
+        volume.phase = .working("Reconnecting…")
+        Task {
+            if let attached = await DiskImage.attached(imagePath: "\(entry.mountpoint)/volume.img"),
+               let volumePath = attached.mountPoint {
+                var adopted = state
+                adopted.mountpoint = volumePath
+                adopted.image = ImageAttachment(fuseMountpoint: entry.mountpoint, device: attached.device)
+                volume.phase = .mounted(adopted)
+            } else {
+                // The image was detached while the app was away: finish closing.
+                _ = Darwin.unmount(entry.mountpoint, 0)
+                ejectGuard.releaseDisk(volume.disk.wholeDiskBSDName)
+                volume.phase = .locked
+            }
+        }
     }
 
     private func pollMounts() {
         for volume in volumes {
-            guard let mount = volume.mount, volume.engine == nil else { continue }
-            if !MountTable.isMounted(mount.mountpoint) {
+            guard let mount = volume.mount else { continue }
+            if let image = mount.image {
+                // Ejected in Finder: macOS detached the image; close the engine too.
+                if !MountTable.isMounted(mount.mountpoint, fuseOnly: false) {
+                    log.info("\(volume.id, privacy: .public) was ejected outside MacLocker; closing")
+                    _ = Darwin.unmount(image.fuseMountpoint, 0)
+                    if volume.engine == nil {
+                        ejectGuard.releaseDisk(volume.disk.wholeDiskBSDName)
+                        volume.phase = .locked
+                    }
+                }
+            } else if volume.engine == nil, !MountTable.isMounted(mount.mountpoint) {
                 ejectGuard.releaseDisk(volume.disk.wholeDiskBSDName)
                 Task { await HelperClient.shared.removeMountPoint(path: mount.mountpoint) }
                 volume.phase = .locked
@@ -468,36 +536,40 @@ final class AppModel {
 enum MountTable {
     struct Entry {
         let pid: pid_t
+        /// The engine's own mount (for exFAT/FAT, the hidden one holding volume.img).
         let mountpoint: String
         let readOnly: Bool
+        let isImage: Bool
     }
 
     static func entry(forBSDName bsdName: String) -> Entry? {
         for pid in enginePIDs() {
             let args = processArguments(pid)
-            guard args.count >= 3, args[1] == "mount",
+            guard args.count >= 3, args[1] == "mount" || args[1] == "mount-image",
                   let i = args.firstIndex(of: "--device-name"), i + 1 < args.count,
                   args[i + 1] == "/dev/r\(bsdName)",
                   let mountpoint = args.last,
                   let fs = mountedFileSystem(at: mountpoint) else { continue }
             return Entry(pid: pid, mountpoint: mountpoint,
-                         readOnly: (fs.f_flags & UInt32(MNT_RDONLY)) != 0)
+                         readOnly: (fs.f_flags & UInt32(MNT_RDONLY)) != 0,
+                         isImage: args[1] == "mount-image")
         }
         return nil
     }
 
-    static func isMounted(_ mountpoint: String) -> Bool {
-        mountedFileSystem(at: mountpoint) != nil
+    static func isMounted(_ mountpoint: String, fuseOnly: Bool = true) -> Bool {
+        mountedFileSystem(at: mountpoint, fuseOnly: fuseOnly) != nil
     }
 
-    private static func mountedFileSystem(at path: String) -> statfs? {
+    private static func mountedFileSystem(at path: String, fuseOnly: Bool = true) -> statfs? {
         var fs = statfs()
         guard let real = realpath(path, nil) else { return nil }
         defer { free(real) }
         guard statfs(real, &fs) == 0 else { return nil }
         let on = withUnsafeBytes(of: &fs.f_mntonname) { cString($0) }
         let type = withUnsafeBytes(of: &fs.f_fstypename) { cString($0) }
-        return on == String(cString: real) && type.contains("fuse") ? fs : nil
+        let realPath = String(decoding: UnsafeRawBufferPointer(start: real, count: strlen(real)), as: UTF8.self)
+        return on == realPath && (!fuseOnly || type.contains("fuse")) ? fs : nil
     }
 
     private static func cString(_ raw: UnsafeRawBufferPointer) -> String {

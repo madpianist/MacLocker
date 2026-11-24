@@ -25,8 +25,8 @@ struct SnapshotTests {
         return v
     }
 
-    static func ntfs(blocker: String?) -> NTFSState {
-        NTFSState(label: "Work Files", majorVersion: 3, minorVersion: 1, totalBytes: 1_000_000_000_000,
+    static func fileSystem(blocker: String?) -> FileSystemState {
+        FileSystemState(type: "ntfs", label: "Work Files", majorVersion: 3, minorVersion: 1, totalBytes: 1_000_000_000_000,
                   freeBytes: 412_000_000_000, dirty: blocker == "dirty", hibernated: blocker == "hibernated",
                   windowsCached: blocker == "fast_startup", journalUnclean: false, checkFailed: false,
                   writable: blocker == nil, writeBlocker: blocker)
@@ -57,13 +57,13 @@ struct SnapshotTests {
         try render(VolumeDetail(volume: Self.sampleVolume(.locked)), name: "detail-locked-dark", size: size, dark: true)
         try render(VolumeDetail(volume: Self.sampleVolume(.working("Unlocking…"))), name: "detail-working", size: size)
         try render(VolumeDetail(volume: Self.sampleVolume(.mounted(MountState(
-            mountpoint: "/Volumes/Work Files", readWrite: false, ntfs: Self.ntfs(blocker: nil), enginePID: 1)))),
+            mountpoint: "/Volumes/Work Files", readWrite: false, fileSystem: Self.fileSystem(blocker: nil), enginePID: 1)))),
                    name: "detail-mounted-ro", size: size)
         try render(VolumeDetail(volume: Self.sampleVolume(.mounted(MountState(
-            mountpoint: "/Volumes/Work Files", readWrite: true, ntfs: Self.ntfs(blocker: nil), enginePID: 1)))),
+            mountpoint: "/Volumes/Work Files", readWrite: true, fileSystem: Self.fileSystem(blocker: nil), enginePID: 1)))),
                    name: "detail-mounted-rw", size: size, dark: true)
         try render(VolumeDetail(volume: Self.sampleVolume(.mounted(MountState(
-            mountpoint: "/Volumes/Work Files", readWrite: false, ntfs: Self.ntfs(blocker: "fast_startup"), enginePID: 1)))),
+            mountpoint: "/Volumes/Work Files", readWrite: false, fileSystem: Self.fileSystem(blocker: "fast_startup"), enginePID: 1)))),
                    name: "detail-mounted-blocked", size: size)
         try render(SetupView(), name: "setup", size: size)
         try render(SettingsView(), name: "settings", size: CGSize(width: 460, height: 200))

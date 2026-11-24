@@ -105,6 +105,7 @@ extern ml_io_stats ml_stats;
 /* ------------------------------------------------------------ NTFS safety */
 
 typedef struct ml_ntfs_state {
+	const char *type;            /* "ntfs", "exfat", "fat32", "fat16" */
 	char label[256];             /* UTF-8 */
 	int major_ver, minor_ver;
 	uint64_t total_bytes;
@@ -122,6 +123,28 @@ void ml_ntfs_inspect(struct _ntfs_volume *vol, ml_ntfs_state *st);
 /* Returns NULL when writing is safe, else a stable reason id. */
 const char *ml_ntfs_write_blocker(const ml_ntfs_state *st);
 
+/* Names the file system in a decrypted volume: ntfs, exfat, fat32, fat16, refs, empty, unknown. */
+const char *ml_detect_filesystem(dis_context_t dis);
+
+/* exFAT/FAT state (dirty flags) for the safety checks. */
+int ml_fat_inspect(dis_context_t dis, const char *type, ml_ntfs_state *st);
+
+/* ------------------------------------------------------------------- FUSE */
+
+struct fuse;
+typedef struct ml_fuse_watch {
+	struct fuse *fuse;
+	const char *mountpoint;
+	void (*on_ready)(void *arg);    /* called once the mount is visible */
+	void *arg;
+	volatile bool ready;
+	volatile bool timed_out;
+} ml_fuse_watch;
+
+bool ml_mount_visible(const char *mountpoint);
+/* fuse_loop() plus a watcher that calls on_ready when the mount appears. */
+int ml_fuse_loop_watched(ml_fuse_watch *w);
+
 /* --------------------------------------------------------------- commands */
 
 typedef struct ml_mount_options {
@@ -137,6 +160,8 @@ typedef struct ml_mount_options {
 int ml_cmd_info(const char *volume_path, int out_fd);
 int ml_cmd_check(const char *volume_path, const ml_secret *secret, int out_fd);
 int ml_cmd_mount(const ml_mount_options *opts, ml_secret *secret);
+/* exFAT/FAT: serves the decrypted volume as <mountpoint>/volume.img for macOS's own driver. */
+int ml_cmd_mount_image(const ml_mount_options *opts, ml_secret *secret);
 
 /* ------------------------------------------------------------------- JSON */
 
@@ -156,5 +181,8 @@ void ml_json_u64(ml_json *j, const char *key, uint64_t value);
 void ml_json_int(ml_json *j, const char *key, long long value);
 
 void ml_json_error(FILE *f, const char *event, const ml_error *err);
+
+/* Writes a "filesystem" object describing st (type, label, safety flags). */
+void ml_emit_state(ml_json *j, const ml_ntfs_state *st);
 
 #endif /* MACLOCKER_H */
