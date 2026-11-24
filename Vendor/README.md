@@ -8,6 +8,7 @@ Local changes to the vendored code are kept to a minimum and each one is recorde
 | Patch | Why |
 | --- | --- |
 | `dislocker-0001-metadata-no-use-after-free-on-crc-failure.patch` | When none of the three BitLocker metadata copies passes its CRC check, `get_metadata_lazy_checked()` freed the buffer but still reported success, so later code read freed memory. It now fails cleanly. |
+| `dislocker-0002-macos-device-io.patch` | macOS disk devices only accept whole-block reads, so `dis_read()` now aligns reads on them (as it already did on FreeBSD, but with the device's real block size). `dis_open("/dev/fd/N")` duplicates descriptor N, because on macOS reopening `/dev/fd/N` re-checks the device's permissions and fails for a device opened by MacLocker's privileged helper. |
 
 | Directory | Upstream | Revision | License |
 | --- | --- | --- | --- |
