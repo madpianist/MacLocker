@@ -123,8 +123,10 @@ const char *ml_detect_filesystem(dis_context_t dis)
 		return "exfat";
 	if (!memcmp(bs + 0x52, "FAT32   ", 8))
 		return "fat32";
-	if (!memcmp(bs + 0x36, "FAT16   ", 8) || !memcmp(bs + 0x36, "FAT12   ", 8))
+	if (!memcmp(bs + 0x36, "FAT16   ", 8))
 		return "fat16";
+	if (!memcmp(bs + 0x36, "FAT12   ", 8))
+		return "fat12";
 	if (!memcmp(bs + 3, "ReFS", 4))
 		return "refs";
 	for (size_t i = 0; i < sizeof(bs); i++)
@@ -169,7 +171,8 @@ int ml_cmd_check(const char *volume_path, const ml_secret *secret, int out_fd)
 		goto out;
 	}
 	const char *type = ml_detect_filesystem(dis);
-	if (!strcmp(type, "exfat") || !strcmp(type, "fat32") || !strcmp(type, "fat16")) {
+	if (!strcmp(type, "exfat") || !strcmp(type, "fat32") || !strcmp(type, "fat16") ||
+	    !strcmp(type, "fat12")) {
 		ml_fat_inspect(dis, type, &st);
 	} else {
 		ntfs_volume *vol = mount_readonly(dis, volume_path, &err);

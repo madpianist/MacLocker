@@ -26,7 +26,7 @@ nonisolated struct BitLockerInfo: Decodable, Equatable, Sendable {
 }
 
 nonisolated struct FileSystemState: Decodable, Equatable, Sendable {
-    /// "ntfs", "exfat", "fat32" or "fat16"
+    /// "ntfs", "exfat", "fat32", "fat16" or "fat12"
     let type: String
     let label: String
     let majorVersion: Int

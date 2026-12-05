@@ -83,22 +83,48 @@ for v in clean dirty hiber; do
   cp "$WORK/base.raw" "$WORK/$v.raw"
   cred | "$BIN/ml-imagetool" encrypt-into "$WORK/$v.raw" "$src"
 done
-# exFAT (BitLocker To Go on most USB drives), clean and with VolumeDirty set
-mkfile -n 32m "$WORK/plain.exfat"
-dev="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$WORK/plain.exfat" 2>/dev/null | awk 'NR==1{print $1}')"
-newfs_exfat -v EXDRIVE "$dev" >/dev/null
-hdiutil detach "$dev" >/dev/null 2>&1
-cp "$WORK/plain.exfat" "$WORK/plain-dirty.exfat"
-python3 -I - "$WORK/plain-dirty.exfat" <<'PY'
-import sys
-with open(sys.argv[1], "r+b") as f:
-    f.seek(106); flags = int.from_bytes(f.read(2), "little") | 0x2
-    f.seek(106); f.write(flags.to_bytes(2, "little"))
+# exFAT (BitLocker To Go on most USB drives) and FAT32/16/12, each clean and,
+# except FAT12 (which has no such flag), marked dirty the way Windows and
+# macOS do while a volume is mounted.
+make_fat() {  # make_fat NAME SIZE NEWFS-COMMAND...
+  local name="$1" size="$2"; shift 2
+  mkfile -n "$size" "$WORK/plain.$name"
+  local dev
+  dev="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount "$WORK/plain.$name" 2>/dev/null | awk 'NR==1{print $1}')"
+  "$@" "$dev" >/dev/null 2>&1
+  hdiutil detach "$dev" >/dev/null 2>&1
+}
+make_fat exfat 32m newfs_exfat -v EXDRIVE
+make_fat fat32 33m newfs_msdos -F 32 -c 1 -v FATDRIVE
+make_fat fat16 32m newfs_msdos -F 16 -v FATDRIVE
+make_fat fat12 4m newfs_msdos -F 12 -v FATDRIVE
+for v in exfat fat32 fat16; do
+  cp "$WORK/plain.$v" "$WORK/plain-dirty.$v"
+done
+python3 -I - "$WORK" <<'PY'
+import struct, sys
+work = sys.argv[1]
+def patch(name, fn):
+    with open(f"{work}/plain-dirty.{name}", "r+b") as f:
+        bs = bytearray(f.read(512)); fn(f, bs)
+def exfat(f, bs):   # VolumeFlags bit 1: VolumeDirty
+    f.seek(106); f.write(struct.pack("<H", struct.unpack_from("<H", bs, 106)[0] | 0x2))
+def fat(bits, size, fmt):
+    def fn(f, bs):  # FAT[1] clean-shutdown bit cleared = dirty
+        off = struct.unpack_from("<H", bs, 0x0e)[0] * struct.unpack_from("<H", bs, 0x0b)[0] + size
+        f.seek(off); v = struct.unpack(fmt, f.read(size))[0]
+        f.seek(off); f.write(struct.pack(fmt, v & ~bits))
+    return fn
+patch("exfat", exfat)
+patch("fat32", fat(0x08000000, 4, "<I"))
+patch("fat16", fat(0x8000, 2, "<H"))
 PY
-for v in exfat exfat-dirty; do
-  src="$WORK/plain.exfat"; [[ $v == exfat-dirty ]] && src="$WORK/plain-dirty.exfat"
+for v in exfat fat32 fat16 fat12; do
   cp "$WORK/base-xts.raw" "$WORK/$v.raw"
-  cred | "$BIN/ml-imagetool" encrypt-into "$WORK/$v.raw" "$src"
+  cred | "$BIN/ml-imagetool" encrypt-into "$WORK/$v.raw" "$WORK/plain.$v"
+  [[ -f "$WORK/plain-dirty.$v" ]] || continue
+  cp "$WORK/base-xts.raw" "$WORK/$v-dirty.raw"
+  cred | "$BIN/ml-imagetool" encrypt-into "$WORK/$v-dirty.raw" "$WORK/plain-dirty.$v"
 done
 cp "$WORK/base-xts.raw" "$WORK/xts.raw"
 cred | "$BIN/ml-imagetool" encrypt-into "$WORK/xts.raw" "$WORK/plain.ntfs"
@@ -127,11 +153,14 @@ printf 'none\n\n' | "$BIN/maclocker-fs" check "$WORK/clean.raw" > "$WORK/out" 2>
 expect "missing credential is reported" "$(json_get "$WORK/out" error)" "credential_required"
 cred | "$BIN/maclocker-fs" check "$WORK/xts.raw" > "$WORK/out" 2>/dev/null || true
 expect "XTS-AES-128 volume unlocks" "$(json_get "$WORK/out" file_system.label)" "WINDATA"
-cred | "$BIN/maclocker-fs" check "$WORK/exfat.raw" > "$WORK/out" 2>/dev/null || true
-expect "detects exFAT" "$(json_get "$WORK/out" file_system.type)" "exfat"
-expect "clean exFAT is writable" "$(json_get "$WORK/out" file_system.writable)" "true"
-cred | "$BIN/maclocker-fs" check "$WORK/exfat-dirty.raw" > "$WORK/out" 2>/dev/null || true
-expect "dirty exFAT blocks writing" "$(json_get "$WORK/out" file_system.write_blocker)" "dirty"
+for v in exfat fat32 fat16 fat12; do
+  cred | "$BIN/maclocker-fs" check "$WORK/$v.raw" > "$WORK/out" 2>/dev/null || true
+  expect "detects $v" "$(json_get "$WORK/out" file_system.type)" "$v"
+  expect "clean $v is writable" "$(json_get "$WORK/out" file_system.writable)" "true"
+  [[ -f "$WORK/$v-dirty.raw" ]] || continue
+  cred | "$BIN/maclocker-fs" check "$WORK/$v-dirty.raw" > "$WORK/out" 2>/dev/null || true
+  expect "dirty $v blocks writing" "$(json_get "$WORK/out" file_system.write_blocker)" "dirty"
+done
 cred | "$BIN/maclocker-fs" check "$WORK/dirty.raw" > "$WORK/out" 2>/dev/null || true
 expect "dirty volume blocks writing" "$(json_get "$WORK/out" file_system.write_blocker)" "dirty"
 cred | "$BIN/maclocker-fs" check "$WORK/hiber.raw" > "$WORK/out" 2>/dev/null || true
@@ -180,31 +209,40 @@ else
   cmp -s "$WORK/payload" "$WORK/mnt/payload.bin" && pass "XTS-AES-128 read/write round trip" || fail "XTS-AES-128 read/write round trip"
   umount "$WORK/mnt"; wait_unmounted "$WORK/m5"
 
-  # exFAT: served as an image, mounted by macOS's own driver
+  # exFAT and FAT: served as an image, mounted by macOS's own driver
   mount_image() {  # mount_image IMAGE LOG [--rw]
     mkdir -p "$WORK/imgmnt"
     (cred | "$BIN/maclocker-fs" mount-image ${3:-} "$1" "$WORK/imgmnt" > "$2" 2>"$2.err" &)
     for _ in $(seq 1 100); do grep -q '"event"' "$2" 2>/dev/null && return; sleep 0.2; done
   }
-  mount_image "$WORK/exfat.raw" "$WORK/e1" --rw
-  expect "exFAT image served read/write" "$(json_get "$WORK/e1" mode)" "rw"
-  plist="$(hdiutil attach -plist -nobrowse -imagekey diskimage-class=CRawDiskImage "$WORK/imgmnt/volume.img" 2>/dev/null)"
-  edev="$(echo "$plist" | grep -A1 dev-entry | grep -o '/dev/disk[0-9]*' | head -1)"
-  emnt="$(echo "$plist" | grep -A1 mount-point | grep -o '<string>.*</string>' | sed 's/<[^>]*>//g' | head -1)"
-  cp "$WORK/payload" "$emnt/payload.bin" && pass "macOS exFAT driver writes through MacLocker" || fail "macOS exFAT driver writes through MacLocker"
-  hdiutil detach "$edev" >/dev/null 2>&1
-  umount "$WORK/imgmnt"; wait_unmounted "$WORK/e1"
-  mount_image "$WORK/exfat.raw" "$WORK/e2"
-  plist="$(hdiutil attach -plist -nobrowse -readonly -imagekey diskimage-class=CRawDiskImage "$WORK/imgmnt/volume.img" 2>/dev/null)"
-  edev="$(echo "$plist" | grep -A1 dev-entry | grep -o '/dev/disk[0-9]*' | head -1)"
-  emnt="$(echo "$plist" | grep -A1 mount-point | grep -o '<string>.*</string>' | sed 's/<[^>]*>//g' | head -1)"
-  cmp -s "$WORK/payload" "$emnt/payload.bin" && pass "exFAT data survives remount" || fail "exFAT data survives remount"
-  hdiutil detach "$edev" >/dev/null 2>&1
-  umount "$WORK/imgmnt"; wait_unmounted "$WORK/e2"
-  before="$(shasum -a 256 "$WORK/exfat-dirty.raw" | cut -d' ' -f1)"
-  cred | "$BIN/maclocker-fs" mount-image --rw "$WORK/exfat-dirty.raw" "$WORK/imgmnt" > "$WORK/e3" 2>/dev/null || true
-  expect "dirty exFAT refuses --rw" "$(json_get "$WORK/e3" error)" "unsafe_to_write"
-  expect "dirty exFAT left unchanged" "$(shasum -a 256 "$WORK/exfat-dirty.raw" | cut -d' ' -f1)" "$before"
+  attach_image() {  # attach_image [-readonly]: sets edev and emnt
+    local plist
+    plist="$(hdiutil attach -plist -nobrowse "$@" -imagekey diskimage-class=CRawDiskImage "$WORK/imgmnt/volume.img" 2>/dev/null)"
+    edev="$(echo "$plist" | grep -A1 dev-entry | grep -o '/dev/disk[0-9]*' | head -1)"
+    emnt="$(echo "$plist" | grep -A1 mount-point | grep -o '<string>.*</string>' | sed 's/<[^>]*>//g' | head -1)"
+  }
+  for v in exfat fat32 fat16 fat12; do
+    mount_image "$WORK/$v.raw" "$WORK/i-$v-1" --rw
+    expect "$v image served read/write" "$(json_get "$WORK/i-$v-1" mode)" "rw"
+    attach_image
+    if [[ -n "$emnt" ]] && cp "$WORK/payload" "$emnt/payload.bin"; then
+      pass "macOS $v driver writes through MacLocker"
+    else
+      fail "macOS $v driver writes through MacLocker"
+    fi
+    hdiutil detach "$edev" >/dev/null 2>&1
+    umount "$WORK/imgmnt"; wait_unmounted "$WORK/i-$v-1"
+    mount_image "$WORK/$v.raw" "$WORK/i-$v-2"
+    attach_image -readonly
+    cmp -s "$WORK/payload" "$emnt/payload.bin" && pass "$v data survives remount" || fail "$v data survives remount"
+    hdiutil detach "$edev" >/dev/null 2>&1
+    umount "$WORK/imgmnt"; wait_unmounted "$WORK/i-$v-2"
+    [[ -f "$WORK/$v-dirty.raw" ]] || continue
+    before="$(shasum -a 256 "$WORK/$v-dirty.raw" | cut -d' ' -f1)"
+    cred | "$BIN/maclocker-fs" mount-image --rw "$WORK/$v-dirty.raw" "$WORK/imgmnt" > "$WORK/i-$v-3" 2>/dev/null || true
+    expect "dirty $v refuses --rw" "$(json_get "$WORK/i-$v-3" error)" "unsafe_to_write"
+    expect "dirty $v left unchanged" "$(shasum -a 256 "$WORK/$v-dirty.raw" | cut -d' ' -f1)" "$before"
+  done
 
   for v in dirty hiber; do
     mkdir -p "$WORK/mnt-$v"

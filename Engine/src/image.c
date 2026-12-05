@@ -216,7 +216,8 @@ int ml_cmd_mount_image(const ml_mount_options *opts, ml_secret *secret)
 	im.size = dis_inouts_volume_size(im.dis);
 
 	const char *type = ml_detect_filesystem(im.dis);
-	if (strcmp(type, "exfat") && strcmp(type, "fat32") && strcmp(type, "fat16")) {
+	if (strcmp(type, "exfat") && strcmp(type, "fat32") && strcmp(type, "fat16") &&
+	    strcmp(type, "fat12")) {
 		fail("not_fat", "%s", type);
 		goto out_lock;
 	}

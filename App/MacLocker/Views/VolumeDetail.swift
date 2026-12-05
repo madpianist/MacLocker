@@ -300,6 +300,7 @@ extension FileSystemState {
         case "exfat": "exFAT"
         case "fat32": "FAT32"
         case "fat16": "FAT16"
+        case "fat12": "FAT12"
         default: type
         }
     }

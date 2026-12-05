@@ -386,7 +386,7 @@ final class AppModel {
     /// for NTFS the app keeps pointing to chkdsk in Windows.
     func canRepair(_ volume: Volume) -> Bool {
         guard let mount = volume.mount, let fs = mount.fileSystem, mount.image != nil,
-              ["exfat", "fat32", "fat16"].contains(fs.type) else { return false }
+              ["exfat", "fat32", "fat16", "fat12"].contains(fs.type) else { return false }
         return fs.writeBlocker == "dirty" || fs.writeBlocker == "unclean_journal"
     }
 

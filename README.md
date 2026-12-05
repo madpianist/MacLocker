@@ -98,7 +98,9 @@ Without it the app is ad-hoc signed, which is enough for working on the UI and t
 make test
 ```
 
-- `Engine/tests/run-engine-tests.sh` builds BitLocker test images (AES-CBC with diffuser, and XTS-AES-128) from a public test image, then checks unlocking, wrong-credential handling, the write-safety checks, read-only and read/write mounts through macFUSE, Unicode names, extended attributes, and that a refused volume is left byte-for-byte unchanged.
+- `Engine/tests/run-engine-tests.sh` builds BitLocker test images (AES-CBC with diffuser, and XTS-AES-128) from a public test image, holding NTFS, exFAT, FAT32, FAT16 and FAT12 file systems.
+  For each file system it checks detection and the write-safety checks (clean, dirty, and for NTFS hibernated), read/write round trips through macFUSE and remounting, and that a volume refused for writing is left byte-for-byte unchanged.
+  It also checks unlocking, wrong-credential handling, Unicode names and extended attributes.
   Mount tests run only when the macFUSE file system extension is turned on, so CI covers everything else.
 - dislocker's crypto test vectors and the IEEE 1619 XTS vectors run against the CommonCrypto backend.
 - `App/Tests` covers credential formatting, BitLocker detection, mount point naming and engine event decoding, and renders the main views to `build/snapshots/` for review.

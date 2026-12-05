@@ -65,11 +65,14 @@ int ml_fat_inspect(dis_context_t dis, const char *type, ml_ntfs_state *st)
 		uint32_t fat1 = le32(fat + 4);
 		st->dirty = (fat1 & 0x08000000) == 0;          /* clean shutdown bit */
 		st->journal_unclean = (fat1 & 0x04000000) == 0; /* hard error bit */
-	} else {
+	} else if (!strcmp(type, "fat16")) {
 		copy_label(st->label, sizeof(st->label), bs + 0x2b, 11);
 		uint16_t fat1 = le16(fat + 2);
 		st->dirty = (fat1 & 0x8000) == 0;
 		st->journal_unclean = (fat1 & 0x4000) == 0;
+	} else {
+		/* FAT12 has no clean-shutdown or hard-error bits to check. */
+		copy_label(st->label, sizeof(st->label), bs + 0x2b, 11);
 	}
 	return 0;
 }
