@@ -1,5 +1,5 @@
 # Convenience targets. The Xcode project is generated from App/project.yml.
-.PHONY: engine project app test test-engine fixtures clean
+.PHONY: engine project app test test-engine test-app clean
 
 engine:
 	scripts/build-engine.sh Release
@@ -16,7 +16,9 @@ test-engine:
 	cd build/engine && ctest --output-on-failure
 	Engine/tests/run-engine-tests.sh
 
-test: project test-engine
+test: test-engine test-app
+
+test-app: project
 	xcodebuild -project App/MacLocker.xcodeproj -scheme MacLocker -derivedDataPath build/xcode test
 
 clean:

@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    # Xcode 27 on macOS 27 (arm64).
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build tools
+        run: brew install cmake xcodegen
+
+      - name: Cache macFUSE SDK and test fixtures
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/macfuse-sdk-*
+            build/fixtures/bdetogo.raw
+          key: deps-${{ hashFiles('scripts/fetch-macfuse-sdk.sh', 'Engine/tests/run-engine-tests.sh') }}
+
+      # Builds maclocker-fs, runs the crypto and XTS vectors, then the
+      # end-to-end engine tests. Mount tests are skipped: hosted runners
+      # cannot turn on the macFUSE file system extension.
+      - name: Engine tests
+        run: make test-engine
+
+      - name: App build and unit tests
+        run: make test-app
+
+      - name: Release build
+        run: make app
+
+      - name: Upload view snapshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshots
+          path: build/snapshots/
+          if-no-files-found: ignore

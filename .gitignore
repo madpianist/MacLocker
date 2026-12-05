@@ -6,3 +6,8 @@ DerivedData/
 .DS_Store
 /App/MacLocker.xcodeproj/
 /App/Config/Signing.xcconfig
+.swiftpm/
+.build/
+*.swp
+.vscode/
+.idea/

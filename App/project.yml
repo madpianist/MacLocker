@@ -65,6 +65,14 @@ targets:
           ditto "${SRCROOT}/../build/engine/maclocker-fs" "${APP}/Contents/MacOS/maclocker-fs"
           sed -e "s/\$(ML_HELPER_BUNDLE_ID)/${ML_HELPER_BUNDLE_ID}/g" -e "s/com.maclocker.MacLocker/${ML_APP_BUNDLE_ID}/g" \
               "${SRCROOT}/Helper/launchd.plist" > "${APP}/Contents/Library/LaunchDaemons/${ML_HELPER_BUNDLE_ID}.plist"
+          LICENSES="${APP}/Contents/Resources/Licenses"
+          rm -rf "${LICENSES}" && mkdir -p "${LICENSES}"
+          cp "${SRCROOT}/../LICENSE" "${LICENSES}/MacLocker-LICENSE.txt"
+          cp "${SRCROOT}/../THIRD_PARTY_NOTICES.md" "${LICENSES}/THIRD_PARTY_NOTICES.md"
+          cp "${SRCROOT}/../Vendor/dislocker/LICENSE.txt" "${LICENSES}/dislocker-LICENSE.txt"
+          cp "${SRCROOT}/../Vendor/ntfs-3g/COPYING" "${LICENSES}/ntfs-3g-COPYING.txt"
+          cp "${SRCROOT}/../Vendor/ntfs-3g/AUTHORS" "${LICENSES}/ntfs-3g-AUTHORS.txt"
+          cp "${SRCROOT}/../Vendor/ntfs-3g/CREDITS" "${LICENSES}/ntfs-3g-CREDITS.txt"
           SIGN="${EXPANDED_CODE_SIGN_IDENTITY:--}"
           codesign --force --options runtime --timestamp=none --sign "${SIGN}" \
               --identifier "${ML_HELPER_BUNDLE_ID}" "${APP}/Contents/MacOS/MacLockerHelper"
